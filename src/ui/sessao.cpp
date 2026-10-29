@@ -1,0 +1,356 @@
+// ---------------------------------------------------------------------------
+// src/ui/sessao.cpp  -  CAMADA 4: o estado compartilhado do programa
+//
+// A `Sessao` e o unico ponto de encontro entre os paineis. Ela guarda o alvo
+// aberto, a tabela de particoes, o volume montado e os gerenciadores.
+//
+// Sobre a trava: as TAREFAS tambem leem daqui, em outras threads. Trocar de
+// alvo destroi o dispositivo e o volume, e uma varredura em andamento estaria
+// com ponteiro para eles. Por isso toda troca de alvo:
+//
+//   1. cancela as tarefas e ESPERA por elas;
+//   2. so entao destroi o que estava aberto.
+//
+// Omitir o passo 1 produz um uso de memoria liberada que aparece como queda
+// aleatoria do programa - o tipo de defeito que custa um dia para encontrar.
+// ---------------------------------------------------------------------------
+#include "disco/ui/painel.hpp"
+
+#include <mutex>
+#include <optional>
+#include <utility>
+
+namespace disco::ui {
+
+struct Sessao::Impl {
+    mutable std::mutex mutex;
+
+    // camada 1
+    PilhaDeDispositivos pilha;
+    // camada 2
+    std::optional<TabelaDeParticoes> tabela;
+    // camada 3
+    DispositivoPtr volumeRecortado;
+    SistemaDeArquivosPtr volume;
+    int numeroDaParticaoMontada{-1};
+
+    // camada 0
+    GerenciadorDeTarefas tarefas;
+    GerenciadorDeTravas travas;
+
+    // navegacao, compartilhada entre os paineis
+    std::string caminho{"\\"};
+    Lba foco{0};
+    std::optional<EntradaDeDiretorio> selecionada;
+
+    std::string erro;
+    std::vector<DiscoDoSistema> discos;
+
+    Impl() {
+        // A enumeracao nao exige privilegio, logo pode ser feita na abertura.
+        try {
+            discos = listarDiscosDoSistema();
+        } catch (const std::exception&) {
+            // Sem discos listados o programa segue util sobre imagens.
+        }
+    }
+};
+
+Sessao::Sessao() : d(std::make_unique<Impl>()) {}
+Sessao::~Sessao() {
+    d->tarefas.cancelarTudo();
+    d->tarefas.aguardarTodas();
+}
+
+// ---------------------------------------------------------------------------
+// Abertura e fechamento
+// ---------------------------------------------------------------------------
+namespace {
+
+/// Protecoes que valem para qualquer alvo, antes de o sistema de arquivos
+/// declarar as suas. O setor 0 e a tabela de particoes: um byte errado ali
+/// torna o disco inteiro inacessivel.
+void protegerEstruturasDeParticionamento(RegistroDeDesfazer* desfazer,
+                                         const TabelaDeParticoes& tabela,
+                                         std::uint64_t totalDeSetores) {
+    if (desfazer == nullptr) return;
+
+    desfazer->protegerFaixa({0, 1, "MBR / setor de particionamento", true, false, });
+
+    if (tabela.gpt) {
+        desfazer->protegerFaixa({1, 1, "cabecalho GPT primario", true, false});
+        // O vetor de entradas costuma ocupar 32 setores a partir do LBA 2.
+        desfazer->protegerFaixa({2, 32, "entradas de particao da GPT", true, false});
+        if (totalDeSetores > 33) {
+            desfazer->protegerFaixa(
+                {totalDeSetores - 33, 33, "copia de seguranca da GPT", true, false});
+        }
+    }
+}
+
+}  // namespace
+
+void Sessao::abrirImagem(const std::string& caminho, bool permitirEscrita) {
+    // Fora da trava: cancelar e esperar pode demorar, e segurar a trava aqui
+    // impediria a propria tarefa de progredir ate o cancelamento.
+    d->tarefas.cancelarTudo();
+    d->tarefas.aguardarTodas();
+
+    auto meio = disco::abrirImagem(caminho, permitirEscrita);
+    auto pilha = montarPilha(std::move(meio));
+    auto tabela = lerTabelaDeParticoes(*pilha.topo);
+    protegerEstruturasDeParticionamento(pilha.desfazer, tabela,
+                                        pilha.topo->totalDeSetores());
+
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->volume.reset();
+    d->volumeRecortado.reset();
+    d->numeroDaParticaoMontada = -1;
+    d->pilha = std::move(pilha);
+    d->tabela = std::move(tabela);
+    d->caminho = "\\";
+    d->foco = 0;
+    d->selecionada.reset();
+}
+
+void Sessao::abrirDiscoFisico(const std::string& caminho, bool permitirEscrita) {
+    d->tarefas.cancelarTudo();
+    d->tarefas.aguardarTodas();
+
+    // O disco do sistema nunca tem a escrita liberada, mesmo que pedida. Nao e
+    // conservadorismo: o Windows recusaria a gravacao de todo modo, e abrir com
+    // GENERIC_WRITE sem necessidade so aumenta o risco.
+    bool escrita = permitirEscrita;
+    for (const auto& disc : d->discos) {
+        if (disc.caminho == caminho && disc.ehDiscoDoSistema) {
+            escrita = false;
+            break;
+        }
+    }
+
+    auto meio = disco::abrirDiscoFisico(caminho, escrita);
+    auto pilha = montarPilha(std::move(meio));
+    auto tabela = lerTabelaDeParticoes(*pilha.topo);
+    protegerEstruturasDeParticionamento(pilha.desfazer, tabela,
+                                        pilha.topo->totalDeSetores());
+
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->volume.reset();
+    d->volumeRecortado.reset();
+    d->numeroDaParticaoMontada = -1;
+    d->pilha = std::move(pilha);
+    d->tabela = std::move(tabela);
+    d->caminho = "\\";
+    d->foco = 0;
+    d->selecionada.reset();
+
+    if (escrita != permitirEscrita) {
+        d->erro =
+            "escrita recusada: este e o disco do sistema, aberto em somente leitura";
+    }
+}
+
+void Sessao::fechar() {
+    d->tarefas.cancelarTudo();
+    d->tarefas.aguardarTodas();
+
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->volume.reset();
+    d->volumeRecortado.reset();
+    d->numeroDaParticaoMontada = -1;
+    d->tabela.reset();
+    d->pilha = {};
+    d->caminho = "\\";
+    d->foco = 0;
+    d->selecionada.reset();
+}
+
+bool Sessao::abertoAlgumAlvo() const {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    return static_cast<bool>(d->pilha);
+}
+
+// ---------------------------------------------------------------------------
+// Montagem
+// ---------------------------------------------------------------------------
+void Sessao::montarParticao(int n) {
+    d->tarefas.cancelarTudo();
+    d->tarefas.aguardarTodas();
+
+    DispositivoPtr recorte;
+    {
+        std::lock_guard<std::mutex> trava(d->mutex);
+        if (!d->pilha) throw ErroDeDispositivo("nenhum alvo aberto");
+
+        if (n == 0) {
+            // Midia sem tabela de particoes (pendrive "superfloppy", imagem de
+            // volume solto): o alvo inteiro e um volume so.
+            recorte = d->pilha.topo;
+        } else {
+            if (!d->tabela) throw ErroDeEstrutura("tabela de particoes nao lida");
+            const auto particao = d->tabela->particaoNumero(n);
+            if (!particao) {
+                throw ErroDeEstrutura("particao " + std::to_string(n) + " nao existe");
+            }
+            recorte = recortarVolume(d->pilha.topo, particao->primeiroSetor,
+                                     particao->quantidadeDeSetores,
+                                     "particao " + std::to_string(n) + " (" +
+                                         particao->tipoLegivel + ")",
+                                     !d->pilha.topo->somenteLeitura());
+        }
+    }
+
+    // A montagem le o disco e pode demorar: feita FORA da trava, para nao
+    // bloquear o desenho da interface enquanto acontece.
+    auto sistema = montar(recorte);
+    if (!sistema) {
+        throw ErroDeEstrutura(
+            "nenhum sistema de arquivos reconhecido nesta particao - o setor de "
+            "boot nao corresponde a FAT32 nem a NTFS");
+    }
+
+    // O sistema de arquivos sabe onde estao as suas estruturas vitais; o
+    // registro de desfazer passa a recusar escrita nelas.
+    std::vector<FaixaProtegida> vitais = sistema->faixasVitais();
+
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->volumeRecortado = std::move(recorte);
+    d->volume = std::move(sistema);
+    d->numeroDaParticaoMontada = n;
+    d->caminho = "\\";
+    d->selecionada.reset();
+
+    if (d->pilha.desfazer != nullptr && n != 0) {
+        const auto particao = d->tabela ? d->tabela->particaoNumero(n) : std::nullopt;
+        const Lba base = particao ? particao->primeiroSetor : 0;
+        for (auto& faixa : vitais) {
+            // As faixas vem em LBA do VOLUME; o registro de desfazer trabalha
+            // em LBA do DISCO. Somar a base e a mesma traducao de endereco
+            // logico para fisico que o recorte de volume faz na leitura.
+            faixa.primeiroSetor += base;
+            d->pilha.desfazer->protegerFaixa(faixa);
+        }
+    }
+}
+
+void Sessao::desmontar() {
+    d->tarefas.cancelarTudo();
+    d->tarefas.aguardarTodas();
+
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->volume.reset();
+    d->volumeRecortado.reset();
+    d->numeroDaParticaoMontada = -1;
+    d->selecionada.reset();
+}
+
+// ---------------------------------------------------------------------------
+// Consulta
+// ---------------------------------------------------------------------------
+std::optional<InfoDispositivo> Sessao::infoDoAlvo() const {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    if (!d->pilha) return std::nullopt;
+    return d->pilha.topo->info();
+}
+
+std::optional<TabelaDeParticoes> Sessao::tabelaDeParticoes() const {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    return d->tabela;
+}
+
+std::optional<InfoVolume> Sessao::infoDoVolume() const {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    if (!d->volume) return std::nullopt;
+    return d->volume->info();
+}
+
+int Sessao::particaoMontada() const {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    return d->numeroDaParticaoMontada;
+}
+
+std::vector<DiscoDoSistema> Sessao::discosDoSistema() const {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    return d->discos;
+}
+
+std::string Sessao::consumirErro() {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    return std::exchange(d->erro, std::string{});
+}
+
+void Sessao::relatarErro(std::string mensagem) {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->erro = std::move(mensagem);
+}
+
+// ---------------------------------------------------------------------------
+// Acesso direto - o chamador precisa segurar trava()
+// ---------------------------------------------------------------------------
+std::unique_lock<std::mutex> Sessao::trava() const {
+    return std::unique_lock<std::mutex>(d->mutex);
+}
+
+Dispositivo* Sessao::dispositivo() const { return d->pilha.topo.get(); }
+Dispositivo* Sessao::dispositivoDoVolume() const { return d->volumeRecortado.get(); }
+SistemaDeArquivos* Sessao::volume() const { return d->volume.get(); }
+CacheDeSetores* Sessao::cache() const { return d->pilha.cache; }
+EscalonadorDeIO* Sessao::escalonador() const { return d->pilha.escalonador; }
+RegistroDeDesfazer* Sessao::desfazer() const { return d->pilha.desfazer; }
+
+GerenciadorDeTarefas& Sessao::tarefas() { return d->tarefas; }
+GerenciadorDeTravas& Sessao::travas() { return d->travas; }
+
+// ---------------------------------------------------------------------------
+// Navegacao
+// ---------------------------------------------------------------------------
+void Sessao::irParaSetor(Lba lba) {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->foco = lba;
+}
+
+void Sessao::irParaCluster(Cluster cluster) {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    if (!d->volume) return;
+
+    // O cluster e endereco do VOLUME; o editor hexadecimal mostra o DISCO.
+    Lba lba = d->volume->lbaDoCluster(cluster);
+    if (d->numeroDaParticaoMontada > 0 && d->tabela) {
+        if (const auto p = d->tabela->particaoNumero(d->numeroDaParticaoMontada)) {
+            lba += p->primeiroSetor;
+        }
+    }
+    d->foco = lba;
+}
+
+void Sessao::selecionarEntrada(const EntradaDeDiretorio& entrada) {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->selecionada = entrada;
+}
+
+void Sessao::limparSelecao() {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->selecionada.reset();
+}
+
+Lba Sessao::setorEmFoco() const {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    return d->foco;
+}
+
+std::optional<EntradaDeDiretorio> Sessao::entradaSelecionada() const {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    return d->selecionada;
+}
+
+std::string Sessao::caminhoAtual() const {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    return d->caminho;
+}
+
+void Sessao::definirCaminhoAtual(std::string caminho) {
+    std::lock_guard<std::mutex> trava(d->mutex);
+    d->caminho = std::move(caminho);
+}
+
+}  // namespace disco::ui

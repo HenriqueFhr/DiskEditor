@@ -98,7 +98,7 @@ if(EXISTS "${IMGUI_DIR}/imgui.cpp")
 else()
     message(WARNING
         "external/imgui nao encontrado - a interface grafica nao sera compilada. "
-        "Rode: git clone --depth 1 --branch v1.91.5 https://github.com/ocornut/imgui external/imgui")
+        "Rode: git clone --depth 1 --branch v1.92.9b-docking https://github.com/ocornut/imgui external/imgui")
     set(DISCO_TEM_IMGUI FALSE)
 endif()
 

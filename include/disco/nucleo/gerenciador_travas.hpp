@@ -118,7 +118,11 @@ public:
         unsigned limiteDeEsperaMs{5000};
     };
 
-    explicit GerenciadorDeTravas(Config config = {});
+    // Dois construtores, pelo mesmo motivo explicado em
+    // gerenciador_tarefas.hpp: `= {}` em agregado aninhado nao compila
+    // enquanto a classe externa esta incompleta.
+    GerenciadorDeTravas();
+    explicit GerenciadorDeTravas(Config config);
     ~GerenciadorDeTravas();
 
     GerenciadorDeTravas(const GerenciadorDeTravas&)            = delete;

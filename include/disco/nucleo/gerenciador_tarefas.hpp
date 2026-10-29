@@ -347,7 +347,12 @@ public:
         std::size_t limiteDeEventos{20000};
     };
 
-    explicit GerenciadorDeTarefas(Config config = {});
+    // Dois construtores em vez de um argumento padrao `= {}`: o GCC nao
+    // aceita `{}` como argumento padrao de um agregado ANINHADO enquanto a
+    // classe externa esta incompleta, porque os inicializadores de membro
+    // de `Config` ainda nao estao disponiveis nesse ponto.
+    GerenciadorDeTarefas();
+    explicit GerenciadorDeTarefas(Config config);
     ~GerenciadorDeTarefas();
 
     GerenciadorDeTarefas(const GerenciadorDeTarefas&)            = delete;
