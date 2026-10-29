@@ -1,0 +1,28 @@
+# Pastas de build (uma por frente de trabalho)
+build/
+build-*/
+*.obj
+*.o
+*.a
+*.exe
+*.pdb
+compile_commands.json
+
+# Toolchain e dependencias vendorizadas
+external/imgui/
+
+# Imagens de teste e saidas de execucao
+*.img
+*.vhd
+*.vhdx
+*.dd
+registro-desfazer*.txt
+imgui.ini
+
+# Material da disciplina e referencia (grandes, nao sao do trabalho)
+Disk/
+*.pdf
+
+# Sistema
+Thumbs.db
+desktop.ini
