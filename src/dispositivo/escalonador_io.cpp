@@ -214,11 +214,27 @@ struct Candidato {
     return melhor;
 }
 
-/// Quantum da fila `nivel`. A relacao e a do slide das filas com realimentacao:
-/// maior prioridade (nivel menor) recebe MENOR quantum, para responder rapido;
-/// menor prioridade recebe quantum maior, para gastar menos troca de contexto.
-[[nodiscard]] std::size_t quantumDoNivel(std::size_t quantumBase, int nivel) {
-    return quantumBase * static_cast<std::size_t>(nivel + 1);
+/// Quantum efetivo de uma requisicao.
+///
+/// No escalonamento CIRCULAR puro o quantum e o MESMO para todos: e a propria
+/// definicao do round robin no slide, e e o que torna a politica justa. A
+/// variacao de quantum por nivel pertence as MULTIPLAS FILAS, em que a fila de
+/// maior prioridade (nivel menor) recebe quantum MENOR para responder rapido e
+/// a de menor prioridade recebe quantum maior para gastar menos troca de
+/// contexto.
+///
+/// Confundir as duas coisas tem efeito observavel: como o nivel e derivado da
+/// prioridade, uma requisicao de prioridade Normal (nivel 1) receberia o dobro
+/// do quantum no circular, e a politica deixaria de ser circular.
+[[nodiscard]] std::size_t quantumEfetivo(PoliticaDeEscalonamento politica,
+                                         std::size_t quantumBase, int nivel) {
+    switch (politica) {
+        case PoliticaDeEscalonamento::MultiplasFilas:
+        case PoliticaDeEscalonamento::MultiplasFilasRealimentadas:
+            return quantumBase * static_cast<std::size_t>(nivel + 1);
+        default:
+            return quantumBase;
+    }
 }
 
 /// Nome da thread chamadora, so para a coluna "tarefa" da tela.
@@ -392,7 +408,9 @@ struct EscalonadorDeIO::Impl {
 
             std::size_t fatia = req->quantidade - req->feitos;
             if (escalonamentoEhPreemptivo(cfg.politica) && cfg.quantumEmSetores > 0) {
-                fatia = std::min(fatia, quantumDoNivel(cfg.quantumEmSetores, req->nivel));
+                fatia = std::min(fatia,
+                                 quantumEfetivo(cfg.politica, cfg.quantumEmSetores,
+                                                req->nivel));
             }
             cabecote = alvo + fatia;
 
@@ -758,7 +776,7 @@ struct ItemSimulado {
 
         std::size_t fatia = it.total - it.feitos;
         if (escalonamentoEhPreemptivo(politica) && quantum > 0) {
-            fatia = std::min(fatia, quantumDoNivel(quantum, it.nivel));
+            fatia = std::min(fatia, quantumEfetivo(politica, quantum, it.nivel));
         }
 
         agora += static_cast<double>(salto) * kMsPorSetorDeBusca +

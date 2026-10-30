@@ -310,6 +310,9 @@ private:
         Cluster clusterDoDiretorio, const std::string& caminhoDoDiretorio,
         bool incluirApagados);
     [[nodiscard]] EntradaDeDiretorio entradaDaRaiz() const;
+    /// O rotulo gravado na entrada de rotulo do diretorio raiz - que e o valor
+    /// autoritativo, e nao o BS_VolLab do setor de boot.
+    [[nodiscard]] std::optional<std::string> rotuloDoDiretorioRaiz();
     [[nodiscard]] std::optional<Cluster> clusterDoCaminho(const std::string& caminho);
     [[nodiscard]] std::uint64_t tamanhoAlocadoDe(Cluster primeiro,
                                                  std::uint64_t tamanhoEmBytes);

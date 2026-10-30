@@ -357,16 +357,18 @@ std::vector<const Atributo*> Registro::todosOsAtributos(std::uint32_t tipo,
 }
 
 std::vector<std::string> Registro::fluxosAlternativos() const {
-    std::vector<std::string> nomes;
+    // `encontrados`, e nao `nomes`: o registro ja tem um membro `nomes` (os
+    // atributos $FILE_NAME), e sombrea-lo aqui confundiria a leitura.
+    std::vector<std::string> encontrados;
     for (const auto& a : atributos) {
         if (a.tipo == static_cast<std::uint32_t>(TipoDeAtributo::Data) &&
             !a.nome.empty()) {
-            if (std::find(nomes.begin(), nomes.end(), a.nome) == nomes.end()) {
-                nomes.push_back(a.nome);
+            if (std::find(encontrados.begin(), encontrados.end(), a.nome) == encontrados.end()) {
+                encontrados.push_back(a.nome);
             }
         }
     }
-    return nomes;
+    return encontrados;
 }
 
 const NomeDeArquivo* Registro::nomeLongo() const {

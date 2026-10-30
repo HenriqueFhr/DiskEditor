@@ -33,9 +33,10 @@ std::string dec(std::uint64_t v) { return std::to_string(v); }
 /// FSInfo, diretorio raiz). Eles nao tem entrada de diretorio no disco - no
 /// FAT32 os metadados nao sao arquivos, ao contrario do NTFS -, mas aparecem
 /// na mesma lista para que a camada 4 os inspecione com o mesmo codigo.
+/// A descricao de cada estrutura esta em `info().estruturas`, que tem campo
+/// proprio para isso; aqui ficam so os numeros.
 EntradaDeDiretorio metadado(std::string nome, Lba primeiroSetor,
-                            std::uint64_t setores, std::size_t bytesPorSetor,
-                            std::string observacao) {
+                            std::uint64_t setores, std::size_t bytesPorSetor) {
     EntradaDeDiretorio e;
     e.nome = std::move(nome);
     e.nomeCurto = e.nome;
@@ -49,7 +50,7 @@ EntradaDeDiretorio metadado(std::string nome, Lba primeiroSetor,
     e.criacao = "-";
     e.ultimaModificacao = "-";
     e.ultimoAcesso = "-";
-    e.modificacaoDoRegistro = observacao;
+    e.modificacaoDoRegistro = "-";
     e.origemLba = primeiroSetor;
     e.origemOffset = 0;
     e.tamanhoDaEntrada = 0;
@@ -130,12 +131,8 @@ VolumeFAT32::VolumeFAT32(DispositivoPtr volume) : volume_(std::move(volume)) {
     // raiz de um volume corrompido pode ser ilegivel, e isso nao pode impedir a
     // montagem.
     try {
-        for (const auto& e : lerDiretorio(bpb_.clusterDaRaiz, "\\", false)) {
-            if (e.atributos.deSistema && e.tamanhoDaEntrada == kTamanhoDaEntrada &&
-                e.nome.rfind("[rotulo] ", 0) == 0) {
-                info_.rotulo = e.nome.substr(9);
-                break;
-            }
+        if (const auto rotulo = rotuloDoDiretorioRaiz()) {
+            info_.rotulo = *rotulo;
         }
     } catch (const std::exception& erro) {
         anotar(std::string("diretorio raiz ilegivel na montagem: ") + erro.what());
@@ -702,23 +699,17 @@ std::vector<EntradaDeDiretorio> VolumeFAT32::metadados() {
     std::vector<EntradaDeDiretorio> lista;
     const auto bps = static_cast<std::size_t>(bpb_.bytesPorSetor);
 
-    lista.push_back(metadado("setor de boot", 0, 1, bps,
-                             "BPB: onde o volume se descreve"));
+    lista.push_back(metadado("setor de boot", 0, 1, bps));
     for (std::uint32_t i = 0; i < bpb_.numeroDeFats; ++i) {
-        lista.push_back(metadado(
-            "FAT" + dec(i + 1), bpb_.primeiroSetorDaFat(i), bpb_.setoresDeFat(), bps,
-            i == 0 ? "tabela de alocacao: " + dec(bpb_.contagemDeClusters() + 2) +
-                         " entradas de 4 bytes (28 bits uteis)"
-                   : "copia de seguranca da FAT1"));
+        lista.push_back(metadado("FAT" + dec(i + 1), bpb_.primeiroSetorDaFat(i),
+                                 bpb_.setoresDeFat(), bps));
     }
     if (fsinfo_.presente) {
-        lista.push_back(metadado("FSInfo", fsinfo_.setor, 1, bps,
-                                 "cache de clusters livres (FSI_Free_Count) e ponta "
-                                 "da lista de livres (FSI_Nxt_Free)"));
+        lista.push_back(metadado("FSInfo", fsinfo_.setor, 1, bps));
     }
     if (bpb_.setorDeBootDeReserva != 0) {
-        lista.push_back(metadado("setor de boot de reserva", bpb_.setorDeBootDeReserva,
-                                 1, bps, "copia do BPB"));
+        lista.push_back(
+            metadado("setor de boot de reserva", bpb_.setorDeBootDeReserva, 1, bps));
     }
 
     // O diretorio raiz e o unico "metadado" que vive na area de dados, porque

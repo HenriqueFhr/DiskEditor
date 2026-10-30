@@ -549,9 +549,6 @@ public:
 
 private:
     // -- leitura de baixo nivel --------------------------------------------
-    [[nodiscard]] std::vector<std::byte> lerClusters(Cluster primeiro,
-                                                     std::uint64_t quantidade,
-                                                     Prioridade p);
     /// Le `tamanho` bytes do fluxo descrito por `faixas`, a partir de `offset`.
     /// Buracos esparsos devolvem zeros - que e o conteudo CORRETO de um buraco.
     [[nodiscard]] std::vector<std::byte> lerDoFluxo(
