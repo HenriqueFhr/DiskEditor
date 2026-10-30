@@ -17,7 +17,11 @@ param(
     [switch]$Limpar
 )
 
-$ErrorActionPreference = 'Stop'
+# 'Continue', nao 'Stop': no PowerShell 5.1 qualquer escrita de um executavel
+# nativo em stderr vira um ErrorRecord terminante. O CMake escreve
+# "-- GLOB mismatch!" em stderr durante a reconfiguracao, o que abortava o
+# script no meio do build. O codigo de saida e conferido explicitamente.
+$ErrorActionPreference = 'Continue'
 $raiz = 'C:\Users\henri\devtools'
 $env:PATH = "$raiz\mingw64\bin;$raiz\ninja;$env:PATH"
 

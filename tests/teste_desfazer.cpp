@@ -538,6 +538,86 @@ int main() {
         CONFERE_IGUAL(soMemoria.quantidadeDeAnotacoes(), std::size_t{0});
     }
 
+    PROVA("um registro corrompido e recusado com erro de estrutura") {
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_24.img");
+        const std::string registro =
+            (std::filesystem::temp_directory_path() / "diskeditor_registro_torto.log")
+                .string();
+        {
+            std::ofstream saida(registro, std::ios::trunc);
+            saida << "# DiskEditor - registro de desfazer v1\n";
+            saida << "ANOTACAO isto nao e um numero\n";
+            saida << "FIM\n";
+        }
+        auto meio = disco::abrirImagem(caminho, false);
+        disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+        // Um journal ilegivel e estrutura irrecuperavel, nao falha de
+        // dispositivo: o erro tem de ser de estrutura, e nao uma excecao
+        // qualquer da biblioteca padrao vazando pela camada 1.
+        CONFERE_LANCA(reg.carregarRegistro(), disco::ErroDeEstrutura);
+        CONFERE_IGUAL(reg.quantidadeDeAnotacoes(), std::size_t{0});
+    }
+
+    PROVA("um registro com bloco hexadecimal truncado e recusado") {
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_25.img");
+        const std::string registro =
+            (std::filesystem::temp_directory_path() / "diskeditor_registro_curto.log")
+                .string();
+        {
+            std::ofstream saida(registro, std::ios::trunc);
+            saida << "ANOTACAO 1\n";
+            saida << "INSTANTE 2026-10-30T12:00:00\n";
+            saida << "LBA 3\n";
+            saida << "SETORES 1\n";
+            saida << "ORIGEM teste\n";
+            saida << "VERIFICADA 1\n";
+            saida << "DESFEITA 0\n";
+            saida << "ANTES 512\n";
+            saida << "00 11 22\n";          // faltam 509 bytes
+            saida << "DEPOIS 512\n";
+            saida << "FIM\n";
+        }
+        auto meio = disco::abrirImagem(caminho, false);
+        disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+        // Carregar um `antes` incompleto seria pior que recusar: um desfazer
+        // com meio setor gravaria lixo no disco.
+        CONFERE_LANCA(reg.carregarRegistro(), disco::ErroDeEstrutura);
+    }
+
+    PROVA("abrir e fechar uma sessao nao apaga o registro da sessao anterior") {
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_26.img");
+        const std::string registro =
+            (std::filesystem::temp_directory_path() / "diskeditor_registro_sessao.log")
+                .string();
+        std::filesystem::remove(registro);
+
+        {   // primeira sessao: grava uma alteracao e fecha
+            auto meio = disco::abrirImagem(caminho, true);
+            disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+            escrever(reg, 4, 1, setorAlteradoEm(4, {0}));
+        }
+        const auto tamanhoDepoisDaPrimeira = std::filesystem::file_size(registro);
+        CONFERE(tamanhoDepoisDaPrimeira > 0);
+
+        {   // segunda sessao: so abre e fecha, sem carregar nem escrever.
+            // O journal existe para sobreviver ao fechamento do programa; se um
+            // simples abrir-e-fechar o truncasse, o desfazer da sessao anterior
+            // estaria perdido.
+            auto meio = disco::abrirImagem(caminho, true);
+            disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+        }
+        CONFERE_IGUAL(std::filesystem::file_size(registro), tamanhoDepoisDaPrimeira);
+
+        {   // terceira sessao: o desfazer da primeira ainda pode ser aplicado
+            auto meio = disco::abrirImagem(caminho, true);
+            disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+            reg.carregarRegistro();
+            CONFERE_IGUAL(reg.quantidadeDeAnotacoes(), std::size_t{1});
+            CONFERE(reg.desfazer(1));
+            CONFERE(reg.ler(4, 1) == setorPadrao(4));
+        }
+    }
+
     // ----------------------------------------------------- a edicao hexadecimal
     PROVA("escreverFaixa desalinhada registra o setor inteiro e so os bytes trocados") {
         const auto caminho = fabricarImagem("diskeditor_teste_desfazer_20.img");

@@ -234,13 +234,18 @@ int main() {
     // -----------------------------------------------------------------------
 
     PROVA("data runs: deslocamento NEGATIVO faz o arquivo voltar no disco") {
-        // 0x21 0x02 0x14    -> 2 clusters no LCN 0x14 = 20
-        // 0x21 0x03 0xF8    -> 3 clusters em 20 + (-8) = 12
-        // 0x11 0x01 0x05    -> 1 cluster  em 12 + 5 = 17
-        // 0x00              -> fim
+        // O nibble ALTO do cabecalho e a largura do DESLOCAMENTO e o nibble
+        // BAIXO a do comprimento - trocar os dois e o erro mais facil de
+        // cometer, e o resultado e plausivel: 0x21 0x02 0x14 nao e "2 clusters
+        // no LCN 20", e "2 clusters no LCN 0x2114".
+        //
+        // 0x11 0x02 0x14 -> 2 clusters no LCN 0x14 = 20
+        // 0x11 0x03 0xF8 -> 3 clusters em 20 + (-8) = 12
+        // 0x11 0x01 0x05 -> 1 cluster  em 12 + 5 = 17
+        // 0x00           -> fim
         const std::vector<std::byte> lista = {
-            std::byte{0x21}, std::byte{0x02}, std::byte{0x14},
-            std::byte{0x21}, std::byte{0x03}, std::byte{0xF8},
+            std::byte{0x11}, std::byte{0x02}, std::byte{0x14},
+            std::byte{0x11}, std::byte{0x03}, std::byte{0xF8},
             std::byte{0x11}, std::byte{0x01}, std::byte{0x05},
             std::byte{0x00}};
         std::vector<std::string> achados;
@@ -945,6 +950,59 @@ int main() {
                 return a.find("CICLO") != std::string::npos;
             });
         CONFERE(relatou);
+    }
+
+    PROVA("$ATTRIBUTE_LIST: o $DATA partido entre o registro base e a extensao") {
+        ntfs::OpcoesDaFabrica opcoes;
+        opcoes.extensaoDeAtributos = true;
+        const auto v = fabricar(opcoes);
+        auto ntfsVol = montarDeTeste(v);
+
+        // O registro de extensao aponta o base, e nao deve aparecer como
+        // arquivo proprio na navegacao.
+        const auto extensao = ntfsVol->registro(25);
+        CONFERE(extensao.cabecalho.ehExtensao());
+        CONFERE_IGUAL(
+            ntfs::ReferenciaDeArquivo::de(extensao.cabecalho.referenciaDoRegistroBase)
+                .numeroDoRegistro,
+            std::uint64_t{24});
+
+        const auto reg = ntfsVol->registro(24);
+        CONFERE(reg.atributo(static_cast<std::uint32_t>(
+                    ntfs::TipoDeAtributo::AttributeList)) != nullptr);
+        // DOIS atributos $DATA sem nome, um por pedaco de VCN: o do registro
+        // base e o colhido da extensao.
+        const auto pedacos = reg.todosOsAtributos(
+            static_cast<std::uint32_t>(ntfs::TipoDeAtributo::Data));
+        CONFERE_IGUAL(pedacos.size(), std::size_t{2});
+        if (pedacos.size() == 2) {
+            CONFERE_IGUAL(pedacos[0]->vcnInicial, std::uint64_t{0});
+            CONFERE_IGUAL(pedacos[0]->registroDeOrigem, std::uint64_t{24});
+            CONFERE_IGUAL(pedacos[1]->vcnInicial, std::uint64_t{2});
+            CONFERE_IGUAL(pedacos[1]->registroDeOrigem, std::uint64_t{25});
+        }
+
+        const auto entrada = ntfsVol->localizar("\\transbordou.bin");
+        CONFERE(entrada.has_value());
+        if (entrada.has_value()) {
+            // Sem juntar os dois pedacos, o arquivo seria lido pela metade -
+            // e sem erro algum, que e o pior tipo de falha.
+            const auto faixas = ntfsVol->faixasDe(*entrada);
+            CONFERE_IGUAL(faixas.size(), std::size_t{2});
+            if (faixas.size() == 2) {
+                CONFERE_IGUAL(faixas[0].primeiroCluster, Cluster{90});
+                CONFERE_IGUAL(faixas[1].primeiroCluster, Cluster{100});
+                CONFERE_IGUAL(faixas[1].offsetNoArquivo, std::uint64_t{2 * 4096});
+            }
+            CONFERE_IGUAL(entrada->tamanhoEmBytes, std::uint64_t{4 * 4096});
+            const auto lido = ntfsVol->ler(*entrada);
+            const auto& esperado = v.conteudoPorNome.at("transbordou.bin");
+            CONFERE_IGUAL(lido.size(), esperado.size());
+            CONFERE(lido == esperado);
+        }
+
+        const auto raiz = ntfsVol->listar("\\");
+        CONFERE_IGUAL(raiz.size(), std::size_t{7});
     }
 
     PROVA("ler um atributo COMPRIMIDO e recusado, nunca devolve bytes errados") {

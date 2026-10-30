@@ -526,7 +526,16 @@ std::optional<EntradaDeDiretorio> VolumeNTFS::entradaDoRegistro(std::uint64_t nu
         } else {
             e.tamanhoEmBytes = dados->tamanhoReal;
             e.tamanhoAlocadoEmBytes = dados->tamanhoAlocado;
-            if (e.tamanhoAlocadoEmBytes == 0) {
+            if (dados->esparso() || dados->comprimido() ||
+                e.tamanhoAlocadoEmBytes == 0) {
+                // Num atributo ESPARSO ou COMPRIMIDO, o campo "tamanho
+                // alocado" do cabecalho cobre a faixa de VCN inteira, buracos
+                // inclusive - e o NTFS guarda o espaco realmente gasto num
+                // campo separado (o tamanho comprimido, em 0x40). Quem pergunta
+                // "quanto disco este arquivo ocupa" quer o segundo numero, que
+                // e exatamente a soma dos runs NAO esparsos: e nisso que a
+                // economia do arquivo esparso aparece.
+                e.tamanhoAlocadoEmBytes = 0;
                 for (const auto& f : dados->faixas) {
                     if (!f.esparsa) e.tamanhoAlocadoEmBytes += f.quantidadeDeClusters * bpc;
                 }

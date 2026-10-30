@@ -157,7 +157,7 @@ void trabalhoMisto(ContextoDeTarefa& ctx, std::atomic<std::uint64_t>& soma) {
             ContextoDeTarefa::EmEspera espera(ctx, "lendo setores");
             esperarIoMs(15.0);
         }
-        queimarMs(5.0);
+        queimarMs(8.0);
         soma.fetch_add(1, std::memory_order_relaxed);
         ctx.relatarProgresso(static_cast<std::uint64_t>(passo) + 1, 2);
     }
@@ -187,7 +187,8 @@ int main() {
                     ++contador;
                     mutex.up();
                 }
-                ctx.relatarProgresso(kPorTarefa, kPorTarefa);
+                ctx.relatarProgresso(static_cast<std::uint64_t>(kPorTarefa),
+                                     static_cast<std::uint64_t>(kPorTarefa));
             });
         }
         g.aguardarTodas();
@@ -196,13 +197,53 @@ int main() {
         CONFERE_IGUAL(mutex.valor(), 1);
         CONFERE_IGUAL(mutex.valorMinimoObservado(), 0);
         CONFERE_IGUAL(mutex.esperandoAgora(), std::size_t{0});
-        // Com 8 tarefas disputando a mesma regiao critica, alguem dormiu.
-        CONFERE(mutex.vezesQueBloqueou() > 0);
+        // NAO se exige aqui que alguem tenha dormido no mutex: com 4 threads e
+        // uma regiao critica de um incremento, e perfeitamente possivel que
+        // nenhuma down() chegue a bloquear, e o teste falharia por sorte do
+        // escalonador do sistema. O que esta prova garante e o que importa - o
+        // total exato, que so sai certo se a exclusao mutua funcionar. Que o
+        // semaforo realmente bloqueia quando precisa esta provado de forma
+        // DETERMINISTICA na prova seguinte.
 
         const auto est = g.estatisticas();
         CONFERE_IGUAL(est.tarefasCriadas, std::size_t{kTarefas});
         CONFERE_IGUAL(est.tarefasTerminadas, std::size_t{kTarefas});
         CONFERE_IGUAL(est.threadsDoPool, std::size_t{4});
+    }
+
+    PROVA("o semaforo bloqueia quem chega quando o recurso esta tomado") {
+        // Prova deterministica do bloqueio, sem depender de corrida: o
+        // semaforo comeca em zero, logo QUALQUER down() tem de dormir. O teste
+        // observa a thread dormindo antes de liberar.
+        disco::Semaforo semaforo(0);
+        CONFERE_IGUAL(semaforo.valor(), 0);
+        CONFERE_IGUAL(semaforo.vezesQueBloqueou(), std::uint64_t{0});
+        CONFERE(!semaforo.tentarDown());      // sem bloquear: falha de imediato
+
+        std::atomic<bool> passou{false};
+        std::thread quemEspera([&] {
+            semaforo.down();                  // dorme aqui
+            passou.store(true);
+        });
+
+        // Espera a thread aparecer na contagem de quem dorme, com limite de
+        // tempo para o teste nunca ficar preso.
+        bool viuDormindo = false;
+        const auto limite = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < limite) {
+            if (semaforo.esperandoAgora() == 1) { viuDormindo = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CONFERE(viuDormindo);
+        CONFERE(!passou.load());              // ainda nao passou: esta bloqueada
+
+        semaforo.up();                        // V(S): acorda quem dormia
+        quemEspera.join();
+
+        CONFERE(passou.load());
+        CONFERE_IGUAL(semaforo.vezesQueBloqueou(), std::uint64_t{1});
+        CONFERE_IGUAL(semaforo.esperandoAgora(), std::size_t{0});
+        CONFERE_IGUAL(semaforo.valor(), 0);
     }
 
     PROVA("a trava de giro protege, e o contador de giros mostra o desperdicio") {
@@ -286,6 +327,17 @@ int main() {
 
         const auto t = g.tarefa(id);
         CONFERE(t.has_value());
+        if (!(t->tempoDeEsperaDeIoMs >= 5.0)) {
+            std::printf("DIAG espera=%.4f proc=%.4f pronta=%.4f turno=%.4f\n",
+                        t->tempoDeEsperaDeIoMs, t->tempoDeProcessamentoMs,
+                        t->tempoNaFilaDeProntosMs, t->turnaroundMs);
+            for (const disco::EventoDaTarefa& ev : g.eventos()) {
+                std::printf("DIAG   %s %s->%s em %.4f\n",
+                            disco::nomeDaTransicao(ev.transicao),
+                            disco::nomeDoEstado(ev.de), disco::nomeDoEstado(ev.para),
+                            ev.instanteMs);
+            }
+        }
         CONFERE(t->tempoDeEsperaDeIoMs >= 5.0);
         CONFERE(t->estado == EstadoDaTarefa::Terminada);
         CONFERE(g.filaDeEspera().empty());
@@ -339,9 +391,67 @@ int main() {
 
         // O JOIN e um BLOQUEIO no sentido do slide 07 (espera autorizacao para
         // prosseguir), nao uma espera de E/S.
+        //
+        // Nao se pode exigir EXATAMENTE 3 bloqueios aqui: se um filho terminar
+        // antes de o pai chamar `aguardar` sobre ele, o pai nao bloqueia - e
+        // registrar a transicao nesse caso seria mentira. O que se pode exigir
+        // e o invariante: todo bloqueio tem o seu desbloqueio, e nao ha mais
+        // bloqueios do que joins. O caso deterministico de bloqueio esta na
+        // prova seguinte.
         const auto nomes = transicoesDe(g, pai);
-        CONFERE(std::count(nomes.begin(), nomes.end(), std::string("bloqueio")) == 3);
-        CONFERE(std::count(nomes.begin(), nomes.end(), std::string("desbloqueio")) == 3);
+        const auto bloqueios =
+            std::count(nomes.begin(), nomes.end(), std::string("bloqueio"));
+        const auto desbloqueios =
+            std::count(nomes.begin(), nomes.end(), std::string("desbloqueio"));
+        CONFERE_IGUAL(bloqueios, desbloqueios);
+        CONFERE(bloqueios <= 3);
+    }
+
+    PROVA("o JOIN sobre filho ainda em execucao registra bloqueio e desbloqueio") {
+        // Versao DETERMINISTICA do caso acima: o filho so pode terminar quando
+        // o teste abrir o portao, e o portao so abre depois de o pai ter sido
+        // observado no estado BLOQUEADA. Assim o bloqueio nao depende de quem
+        // ganha a corrida.
+        GerenciadorDeTarefas::Config cfg;
+        cfg.threads = 4;
+        GerenciadorDeTarefas g(cfg);
+
+        disco::Semaforo portao(0);
+        std::atomic<bool> filhoComecou{false};
+
+        const std::uint64_t pai = g.submeter("pai", [&](ContextoDeTarefa& ctx) {
+            const std::uint64_t filho =
+                ctx.criarSubtarefa("filha", [&](ContextoDeTarefa&) {
+                    filhoComecou.store(true);
+                    portao.down();          // so termina quando o teste permitir
+                });
+            // Garante que o filho ja foi reivindicado por OUTRA thread do pool;
+            // sem isso o pai executaria a subtarefa na propria thread e o
+            // bloqueio seria de outra natureza (tambem registrado, mas e o
+            // caminho do deadlock de pool, coberto na prova seguinte).
+            while (!filhoComecou.load()) std::this_thread::yield();
+            ctx.aguardar(filho);
+        });
+
+        // Espera o pai aparecer BLOQUEADA, com limite de tempo para o teste
+        // nunca ficar preso.
+        bool viuBloqueada = false;
+        const auto limite = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < limite) {
+            const auto r = g.tarefa(pai);
+            if (r && r->estado == EstadoDaTarefa::Bloqueada) { viuBloqueada = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CONFERE(viuBloqueada);
+
+        portao.up();                 // libera o filho
+        g.aguardar(pai);
+
+        const auto nomes = transicoesDe(g, pai);
+        CONFERE_IGUAL(std::count(nomes.begin(), nomes.end(), std::string("bloqueio")),
+                      std::ptrdiff_t{1});
+        CONFERE_IGUAL(std::count(nomes.begin(), nomes.end(), std::string("desbloqueio")),
+                      std::ptrdiff_t{1});
     }
 
     PROVA("o JOIN nao trava mesmo quando ocuparia a ultima thread do pool") {
@@ -696,14 +806,14 @@ int main() {
         // simplesmente nunca terminaria - e o cao de guarda diria por que.
         for (int volta = 0; volta < 20; ++volta) {
             GerenciadorDeTarefas::Config cfg;
-            cfg.threads = (volta % 3) + 1;
+            cfg.threads = static_cast<std::size_t>(volta % 3) + 1;
             GerenciadorDeTarefas g(cfg);
 
             std::atomic<int> rodaram{0};
             for (int i = 0; i < 12; ++i) {
                 g.submeter("lote " + std::to_string(i), [&](ContextoDeTarefa& ctx) {
                     for (int p = 0; p < 20 && !ctx.cancelada(); ++p) {
-                        ctx.relatarProgresso(static_cast<std::uint64_t>(p), 20);
+                        ctx.relatarProgresso(static_cast<std::uint64_t>(p), std::uint64_t{20});
                     }
                     rodaram.fetch_add(1);
                 });

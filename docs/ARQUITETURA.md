@@ -92,10 +92,18 @@ que garante que nenhuma escrita escape do registro de desfazer.
 
 ## 3. Regras invioláveis
 
-1. **Só a camada 1 fala com o sistema operacional hospedeiro.** Nenhum arquivo
-   fora de `src/dispositivo/` pode incluir `<windows.h>`, `<fstream>` para
-   acessar o alvo, ou qualquer API de sistema de arquivos do Windows. Acima da
-   camada 1 existe apenas `lerSetores` e `escreverSetores`.
+1. **Só a camada 1 acessa o alvo.** Nenhum arquivo fora de `src/dispositivo/`
+   pode abrir, ler ou gravar o disco, a imagem ou um volume por API do
+   hospedeiro — nem com `CreateFileW`, nem com `<fstream>`, nem com a API de
+   sistema de arquivos do Windows. Acima da camada 1 existe apenas
+   `lerSetores` e `escreverSetores`.
+
+   A proibição é sobre **chegar aos dados do alvo por fora**, não sobre a API
+   do Windows em geral: a camada 4 usa `<windows.h>` legitimamente para criar
+   a janela, tratar mensagens e abrir o diálogo de escolha de arquivo — do
+   diálogo ela extrai um *caminho*, que entrega à camada 1. O teste para saber
+   se um uso é legítimo: se o código lê bytes do disco sem passar por
+   `Dispositivo`, está errado.
 
 2. **Transferência é de setores inteiros e alinhada.** Pedidos desalinhados são
    resolvidos **só** em `Dispositivo::lerFaixa` e `escreverFaixa`, que leem os
@@ -114,10 +122,21 @@ que garante que nenhuma escrita escape do registro de desfazer.
    dispositivo (`ErroDeDispositivo`) ou estrutura irrecuperavelmente ilegível
    (`ErroDeEstrutura`).
 
-5. **Nenhuma leitura de disco dentro de `Painel::desenhar()`.** O desenho roda
-   a cada quadro; uma leitura ali travaria a janela. Trabalho longo vai para o
-   `GerenciadorDeTarefas`. Esta regra é o motivo pelo qual o programa **precisa**
-   de concorrência — ela não é enfeite para cumprir ementa.
+5. **Nada de trabalho longo dentro de `Painel::desenhar()`.** O desenho roda a
+   cada quadro; trabalho ilimitado ali trava a janela. Varredura da tabela de
+   arquivos, mapa de ocupação, busca por sequência de bytes e qualquer coisa
+   proporcional ao tamanho do disco vão obrigatoriamente para o
+   `GerenciadorDeTarefas`.
+
+   Uma leitura **limitada e sob demanda** é permitida: o editor hexadecimal lê
+   os poucos setores da janela visível quando o LBA em foco muda — não a cada
+   quadro —, com `Prioridade::Interativa`, e normalmente servida pelo cache. O
+   critério é o limite: se o custo cresce com o tamanho do disco, é tarefa; se
+   é um número fixo e pequeno de setores disparado por uma ação do usuário,
+   pode ficar no desenho.
+
+   Esta regra é o motivo pelo qual o programa **precisa** de concorrência — ela
+   não é enfeite para cumprir ementa.
 
 6. **O byte de tipo do MBR e o GUID da GPT são declaratórios e podem mentir.**
    A identificação do sistema de arquivos vem sempre do conteúdo do setor de

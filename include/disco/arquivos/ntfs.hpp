@@ -478,6 +478,11 @@ struct OpcoesDaFabrica {
     /// ferramenta real deveria travar diante disso, e o teste prova que a
     /// travessia detecta o ciclo.
     bool cicloNoIndice{false};
+    /// Acrescenta "transbordou.bin", cujo $DATA esta partido entre o registro
+    /// base e um registro de EXTENSAO apontado por $ATTRIBUTE_LIST. E o caso
+    /// que um arquivo muito fragmentado produz de verdade, e sem ele a juncao
+    /// das listas de data runs nunca seria exercitada.
+    bool extensaoDeAtributos{false};
 };
 
 [[nodiscard]] VolumeDeTeste fabricarVolumeNtfsDeTeste(OpcoesDaFabrica opcoes = {});

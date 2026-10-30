@@ -108,13 +108,46 @@ void escreverHex(std::ostream& saida, const std::vector<std::byte>& dados) {
     if (dados.empty()) saida << '\n';
 }
 
+/// Converte um campo numerico do registro, com mensagem util no erro. Um
+/// arquivo de registro corrompido e ESTRUTURA ILEGIVEL, nao falha de
+/// dispositivo: sem esta conversao, um `std::invalid_argument` da biblioteca
+/// padrao vazaria pela camada 1 com a mensagem "stoull", que nao diz nada a
+/// quem esta na frente da maquina.
+[[nodiscard]] std::uint64_t inteiroDoCampo(const std::string& texto, const char* campo) {
+    try {
+        std::size_t consumidos = 0;
+        const std::uint64_t valor = std::stoull(texto, &consumidos);
+        if (consumidos == 0) throw std::invalid_argument("vazio");
+        return valor;
+    } catch (const std::exception&) {
+        throw ErroDeEstrutura(std::string("registro de desfazer invalido: o campo ") +
+                              campo + " traz '" + texto + "', que nao e um numero");
+    }
+}
+
 [[nodiscard]] std::vector<std::byte> lerHex(std::istream& entrada, std::size_t quantos) {
     std::vector<std::byte> dados;
     dados.reserve(quantos);
     std::string palavra;
     while (dados.size() < quantos && (entrada >> palavra)) {
-        const unsigned valor = static_cast<unsigned>(std::stoul(palavra, nullptr, 16));
+        unsigned valor = 0;
+        if (palavra.size() != 2 ||
+            std::sscanf(palavra.c_str(), "%2x", &valor) != 1) {
+            throw ErroDeEstrutura(
+                "registro de desfazer invalido: '" + palavra +
+                "' nao e um par hexadecimal no bloco de bytes");
+        }
         dados.push_back(static_cast<std::byte>(valor & 0xFFu));
+    }
+    // Bloco truncado: carregar um `antes` incompleto seria pior que recusar o
+    // arquivo, porque um desfazer com meio setor gravaria lixo no disco.
+    if (dados.size() != quantos) {
+        char msg[200];
+        std::snprintf(msg, sizeof msg,
+                      "registro de desfazer invalido: o bloco declara %zu bytes e "
+                      "traz apenas %zu",
+                      quantos, dados.size());
+        throw ErroDeEstrutura(msg);
     }
     return dados;
 }
@@ -143,6 +176,11 @@ struct RegistroDeDesfazer::Impl {
 
     void salvar() const {
         if (cfg.arquivoDoRegistro.empty()) return;
+        // Historico vazio nao sobrescreve arquivo nenhum. O registro existe
+        // justamente para que o desfazer sobreviva ao fechamento do programa:
+        // se abrir e fechar a sessao truncasse o arquivo, a sessao anterior
+        // perderia o seu journal sem ter alterado um byte do disco.
+        if (anotacoes.empty()) return;
         std::ofstream saida(cfg.arquivoDoRegistro, std::ios::binary | std::ios::trunc);
         if (!saida) {
             throw ErroDeDispositivo("nao foi possivel gravar o registro de desfazer em '" +
@@ -482,16 +520,17 @@ void RegistroDeDesfazer::carregarRegistro() {
 
         if (campo == "ANOTACAO") {
             atual = AnotacaoDeEscrita{};
-            atual.id = std::stoull(resto);
+            atual.id = inteiroDoCampo(resto, "ANOTACAO");
             dentro = true;
         } else if (!dentro) {
             continue;
         } else if (campo == "INSTANTE") {
             atual.instante = resto;
         } else if (campo == "LBA") {
-            atual.primeiroSetor = std::stoull(resto);
+            atual.primeiroSetor = inteiroDoCampo(resto, "LBA");
         } else if (campo == "SETORES") {
-            atual.quantidadeDeSetores = static_cast<std::size_t>(std::stoull(resto));
+            atual.quantidadeDeSetores =
+                static_cast<std::size_t>(inteiroDoCampo(resto, "SETORES"));
         } else if (campo == "ORIGEM") {
             atual.origem = resto;
         } else if (campo == "VERIFICADA") {
@@ -499,9 +538,11 @@ void RegistroDeDesfazer::carregarRegistro() {
         } else if (campo == "DESFEITA") {
             atual.desfeita = (resto == "1");
         } else if (campo == "ANTES") {
-            atual.antes = lerHex(entrada, static_cast<std::size_t>(std::stoull(resto)));
+            atual.antes =
+                lerHex(entrada, static_cast<std::size_t>(inteiroDoCampo(resto, "ANTES")));
         } else if (campo == "DEPOIS") {
-            atual.depois = lerHex(entrada, static_cast<std::size_t>(std::stoull(resto)));
+            atual.depois =
+                lerHex(entrada, static_cast<std::size_t>(inteiroDoCampo(resto, "DEPOIS")));
         } else if (campo == "FIM") {
             maiorId = std::max(maiorId, atual.id);
             lidas.push_back(std::move(atual));

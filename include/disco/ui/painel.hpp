@@ -11,11 +11,18 @@
 // FAT32 e em NTFS sem uma linha de condicional, e e o que permite testar todo
 // o programa pela linha de comando, sem abrir janela.
 //
-// Regra para quem escreve painel: NUNCA ler setor dentro de `desenhar()`. O
-// desenho acontece a cada quadro; uma leitura de disco ali travaria a
-// interface. Leituras longas vao para uma tarefa do `GerenciadorDeTarefas`, e
-// o painel desenha o resultado quando ele chega. E a razao pela qual o programa
-// precisa de concorrencia - e nao um enfeite.
+// Regra para quem escreve painel: NENHUM trabalho ilimitado dentro de
+// `desenhar()`. O desenho acontece a cada quadro, e qualquer custo
+// proporcional ao tamanho do disco - varredura da tabela de arquivos, mapa de
+// ocupacao, busca por sequencia de bytes - trava a interface. Esse trabalho vai
+// para uma tarefa do `GerenciadorDeTarefas`, e o painel desenha o resultado
+// quando ele chega. E a razao pela qual o programa precisa de concorrencia - e
+// nao um enfeite.
+//
+// Uma leitura LIMITADA e sob demanda e permitida: o editor hexadecimal le os
+// poucos setores da janela visivel quando o setor em foco muda, com
+// `Prioridade::Interativa`. O critario e o limite, nao o ato de ler: se o custo
+// cresce com o tamanho do disco, e tarefa.
 // ---------------------------------------------------------------------------
 
 #include <functional>
@@ -143,6 +150,12 @@ public:
     [[nodiscard]] virtual bool visivelPorPadrao() const { return false; }
 
     bool& visivel() { return visivel_; }
+
+protected:
+    // Declarar o construtor de copia como `delete` suprime o construtor
+    // padrao implicito; sem esta linha, nenhum painel concreto pode ser
+    // construido.
+    Painel() = default;
 
 private:
     bool visivel_{false};

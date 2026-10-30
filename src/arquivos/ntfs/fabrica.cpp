@@ -84,6 +84,8 @@ constexpr std::uint64_t kRegistroComprimido = 20;
 constexpr std::uint64_t kRegistroSub = 21;
 constexpr std::uint64_t kRegistroDentro = 22;
 constexpr std::uint64_t kRegistroApagado = 23;
+constexpr std::uint64_t kRegistroTransbordou = 24;
+constexpr std::uint64_t kRegistroDeExtensao = 25;
 constexpr std::uint64_t kRegistrosNaMft =
     kClustersDaMft * kBytesPorCluster / kBytesPorRegistro;   // 64
 
@@ -156,6 +158,35 @@ std::vector<std::byte> fazerNomeDeArquivo(std::uint64_t registroDoPai,
     return c;
 }
 
+/// Uma entrada de $ATTRIBUTE_LIST (32 bytes com o nome vazio e o alinhamento).
+///
+///   0x00 tipo do atributo     0x08 VCN inicial do pedaco
+///   0x04 tamanho da entrada   0x10 referencia do registro ONDE ele esta
+///   0x06 tamanho do nome      0x18 id do atributo
+///   0x07 offset do nome
+///
+/// A lista nao guarda o atributo: guarda o ENDERECO dele. E uma tabela de
+/// indirecao, e e o que permite a um arquivo ter mais atributos do que cabe em
+/// um registro de 1 KiB.
+std::vector<std::byte> fazerEntradaDaListaDeAtributos(std::uint32_t tipo,
+                                                      std::uint64_t vcnInicial,
+                                                      std::uint64_t registro,
+                                                      std::uint16_t id) {
+    std::vector<std::byte> e(0x20, std::byte{0});
+    const std::span<std::byte> s{e.data(), e.size()};
+    escreveLe<std::uint32_t>(s, 0x00, tipo);
+    escreveLe<std::uint16_t>(s, 0x04, static_cast<std::uint16_t>(e.size()));
+    escreveLe<std::uint8_t>(s, 0x06, 0);
+    escreveLe<std::uint8_t>(s, 0x07, 0x1A);
+    escreveLe<std::uint64_t>(s, 0x08, vcnInicial);
+    ReferenciaDeArquivo ref;
+    ref.numeroDoRegistro = registro;
+    ref.sequencia = static_cast<std::uint16_t>(registro == 0 ? 1 : registro);
+    escreveLe<std::uint64_t>(s, 0x10, ref.bruto());
+    escreveLe<std::uint16_t>(s, 0x18, id);
+    return e;
+}
+
 // ---------------------------------------------------------------------------
 // Construtor de registro MFT
 // ---------------------------------------------------------------------------
@@ -172,7 +203,8 @@ std::vector<std::byte> fazerNomeDeArquivo(std::uint64_t registroDoPai,
 ///   0x30 vetor de atualizacao (1 palavra + 1 por setor)
 class ConstrutorDeRegistro {
 public:
-    ConstrutorDeRegistro(std::uint64_t numero, std::uint16_t flags)
+    ConstrutorDeRegistro(std::uint64_t numero, std::uint16_t flags,
+                         std::uint64_t registroBase = 0)
         : buf_(kBytesPorRegistro, std::byte{0}), numero_(numero) {
         const std::span<std::byte> s{buf_.data(), buf_.size()};
         buf_[0] = static_cast<std::byte>('F');
@@ -192,6 +224,16 @@ public:
         escreveLe<std::uint16_t>(s, 0x16, flags);
         escreveLe<std::uint32_t>(s, 0x1C, kBytesPorRegistro);
         escreveLe<std::uint32_t>(s, 0x2C, static_cast<std::uint32_t>(numero));
+        if (registroBase != 0) {
+            // Referencia do registro BASE diferente de zero e o que marca este
+            // registro como de EXTENSAO: os atributos dele pertencem a outro
+            // arquivo, e um leitor que ignore o campo mostraria o registro como
+            // um arquivo independente e sem nome.
+            ReferenciaDeArquivo base;
+            base.numeroDoRegistro = registroBase;
+            base.sequencia = static_cast<std::uint16_t>(registroBase);
+            escreveLe<std::uint64_t>(s, 0x20, base.bruto());
+        }
         p_ = kPrimeiroAtributo;
     }
 
@@ -227,7 +269,8 @@ public:
 
     void naoResidente(std::uint32_t tipo, const std::string& nome, std::uint16_t flags,
                       const std::vector<FaixaDeClusters>& faixas,
-                      std::uint64_t tamanhoReal, std::uint16_t unidadeDeCompressao = 0) {
+                      std::uint64_t tamanhoReal, std::uint16_t unidadeDeCompressao = 0,
+                      std::uint64_t vcnInicial = 0) {
         // Atributo comprimido ou esparso tem um campo A MAIS no cabecalho (o
         // tamanho comprimido, em 0x40), e por isso a lista de runs comeca em
         // 0x48 em vez de 0x40. Errar isso faz a lista de runs ser lida a partir
@@ -259,13 +302,19 @@ public:
                                               : static_cast<std::uint16_t>(offsetDoNome));
         escreveLe<std::uint16_t>(s, p_ + 0x0C, flags);
         escreveLe<std::uint16_t>(s, p_ + 0x0E, proximoId_++);
-        escreveLe<std::uint64_t>(s, p_ + 0x10, 0);         // VCN inicial
-        escreveLe<std::uint64_t>(s, p_ + 0x18, clusters == 0 ? 0 : clusters - 1);
+        escreveLe<std::uint64_t>(s, p_ + 0x10, vcnInicial);
+        escreveLe<std::uint64_t>(s, p_ + 0x18,
+                                 clusters == 0 ? vcnInicial
+                                               : vcnInicial + clusters - 1);
         escreveLe<std::uint16_t>(s, p_ + 0x20, static_cast<std::uint16_t>(offsetDosRuns));
         escreveLe<std::uint16_t>(s, p_ + 0x22, unidadeDeCompressao);
-        escreveLe<std::uint64_t>(s, p_ + 0x28, clusters * kBytesPorCluster);
-        escreveLe<std::uint64_t>(s, p_ + 0x30, tamanhoReal);
-        escreveLe<std::uint64_t>(s, p_ + 0x38, tamanhoReal);   // tamanho inicializado
+        // Num fluxo partido em varios atributos, SO o pedaco de VCN zero traz
+        // os tamanhos; nos demais os campos valem zero, e por isso a juncao tem
+        // de tomar o tamanho do primeiro pedaco, nao do ultimo lido.
+        escreveLe<std::uint64_t>(s, p_ + 0x28,
+                                 vcnInicial == 0 ? clusters * kBytesPorCluster : 0);
+        escreveLe<std::uint64_t>(s, p_ + 0x30, vcnInicial == 0 ? tamanhoReal : 0);
+        escreveLe<std::uint64_t>(s, p_ + 0x38, vcnInicial == 0 ? tamanhoReal : 0);
         if (temTamanhoComprimido) {
             escreveLe<std::uint64_t>(s, p_ + 0x40, clustersReais * kBytesPorCluster);
         }
@@ -760,6 +809,10 @@ VolumeDeTeste fabricarVolumeNtfsDeTeste(OpcoesDaFabrica opcoes) {
         folha(kRegistroResidente, "residente.txt", EspacoDeNomes::Win32EDos,
               kFlagArquivado, conteudoResidente.size(), 0);
         folha(kRegistroSub, "sub", EspacoDeNomes::Win32EDos, 0x10000000u, 0, 0);
+        if (opcoes.extensaoDeAtributos) {
+            folha(kRegistroTransbordou, "transbordou.bin", EspacoDeNomes::Win32EDos,
+                  kFlagArquivado, 4 * kBytesPorCluster, 4 * kBytesPorCluster);
+        }
 
         if (opcoes.cicloNoIndice) {
             // CICLO FABRICADO: a ultima entrada do bloco INDX do VCN 0 aponta o
@@ -973,6 +1026,60 @@ VolumeDeTeste fabricarVolumeNtfsDeTeste(OpcoesDaFabrica opcoes) {
             true);
     v.conteudoPorNome["dentro.txt"] = conteudoDentro;
 
+    // -- 24 e 25: o arquivo cujos atributos TRANSBORDARAM -----------------
+    //
+    // Quando a lista de data runs de um arquivo muito fragmentado nao cabe no
+    // registro de 1 KiB, o NTFS move parte dos atributos para um REGISTRO DE
+    // EXTENSAO e deixa, no registro base, um $ATTRIBUTE_LIST dizendo em qual
+    // registro esta cada atributo. O $DATA passa a ser DOIS atributos: um com
+    // VCN 0 em diante no base, outro com VCN maior na extensao. Ler so o
+    // registro base devolveria o arquivo pela metade - silenciosamente.
+    if (opcoes.extensaoDeAtributos) {
+        const auto conteudoTransbordou = conteudoDeTeste(9, 4 * kBytesPorCluster);
+        const std::vector<FaixaDeClusters> naBase = {faixa(90, 2, 0)};
+        const std::vector<FaixaDeClusters> naExtensao = {faixa(100, 2, 2)};
+        gravar(v.imagem, offsetDoCluster(90),
+               std::span<const std::byte>{conteudoTransbordou}.subspan(
+                   0, 2 * kBytesPorCluster));
+        gravar(v.imagem, offsetDoCluster(100),
+               std::span<const std::byte>{conteudoTransbordou}.subspan(
+                   2 * kBytesPorCluster, 2 * kBytesPorCluster));
+
+        {
+            ConstrutorDeRegistro r(kRegistroTransbordou, kEmUso);
+            const auto padrao = fazerInformacaoPadrao(kFlagArquivado);
+            r.residente(kTipoPadrao, {}, 0, {padrao.data(), padrao.size()});
+            const auto nome = fazerNomeDeArquivo(
+                kRegistroDaRaiz, "transbordou.bin", EspacoDeNomes::Win32EDos,
+                kFlagArquivado, 4 * kBytesPorCluster, 4 * kBytesPorCluster);
+            r.residente(kTipoNome, {}, 0, {nome.data(), nome.size()});
+
+            std::vector<std::byte> lista;
+            for (const auto& entrada :
+                 {fazerEntradaDaListaDeAtributos(kTipoPadrao, 0, kRegistroTransbordou, 0),
+                  fazerEntradaDaListaDeAtributos(kTipoNome, 0, kRegistroTransbordou, 1),
+                  fazerEntradaDaListaDeAtributos(kTipoDados, 0, kRegistroTransbordou, 3),
+                  fazerEntradaDaListaDeAtributos(kTipoDados, 2, kRegistroDeExtensao, 0)}) {
+                lista.insert(lista.end(), entrada.begin(), entrada.end());
+            }
+            r.residente(static_cast<std::uint32_t>(TipoDeAtributo::AttributeList), {}, 0,
+                        {lista.data(), lista.size()});
+            r.naoResidente(kTipoDados, {}, 0, naBase, 4 * kBytesPorCluster, 0, 0);
+            const auto bytes = r.finalizar();
+            gravar(v.imagem, offsetDoRegistro(kRegistroTransbordou),
+                   {bytes.data(), bytes.size()});
+        }
+        {
+            ConstrutorDeRegistro r(kRegistroDeExtensao, kEmUso, kRegistroTransbordou);
+            r.naoResidente(kTipoDados, {}, 0, naExtensao, 0, 0, 2);
+            const auto bytes = r.finalizar();
+            gravar(v.imagem, offsetDoRegistro(kRegistroDeExtensao),
+                   {bytes.data(), bytes.size()});
+        }
+        v.registroPorNome["transbordou.bin"] = kRegistroTransbordou;
+        v.conteudoPorNome["transbordou.bin"] = conteudoTransbordou;
+    }
+
     // -- $MFTMirr: copia dos quatro primeiros registros --------------------
     for (std::uint64_t n = 0; n < 4; ++n) {
         const auto de = static_cast<std::size_t>(offsetDoRegistro(n));
@@ -1009,6 +1116,12 @@ VolumeDeTeste fabricarVolumeNtfsDeTeste(OpcoesDaFabrica opcoes) {
         v.clustersOcupados.insert(71);
         v.clustersOcupados.insert(80);
         v.clustersOcupados.insert(81);
+        if (opcoes.extensaoDeAtributos) {
+            v.clustersOcupados.insert(90);
+            v.clustersOcupados.insert(91);
+            v.clustersOcupados.insert(100);
+            v.clustersOcupados.insert(101);
+        }
         // Os clusters do buraco do esparso.bin e do $Bad NAO entram: um buraco
         // nao ocupa disco, e e exatamente isso que o arquivo esparso economiza.
 

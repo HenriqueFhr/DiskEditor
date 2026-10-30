@@ -1,0 +1,11 @@
+/* Recurso que embute o manifesto no executavel.
+ *
+ * O GNU ld nao aceita a opcao --manifest do linker da Microsoft. No MinGW o
+ * manifesto entra como RECURSO: o tipo 24 e RT_MANIFEST e o id 1 e o que o
+ * carregador do Windows procura num executavel.
+ *
+ * Compilado por windres, que o CMake invoca ao habilitar a linguagem RC. */
+#define RT_MANIFEST_TIPO 24
+#define ID_DO_MANIFESTO   1
+
+ID_DO_MANIFESTO RT_MANIFEST_TIPO "diskeditor.manifest"

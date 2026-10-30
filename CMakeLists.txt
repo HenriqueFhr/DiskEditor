@@ -11,6 +11,11 @@
 cmake_minimum_required(VERSION 3.25)
 project(diskeditor LANGUAGES CXX VERSION 2.0)
 
+# RC para embutir o manifesto do executavel (ver dist/diskeditor.rc).
+if(WIN32)
+    enable_language(RC)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -108,15 +113,19 @@ endif()
 if(DISCO_TEM_IMGUI)
     file(GLOB_RECURSE DISCO_FONTES_UI CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/*.cpp")
     if(DISCO_FONTES_UI)
-        add_executable(diskeditor ${DISCO_FONTES_UI})
-        target_link_libraries(diskeditor PRIVATE disco imgui)
-        # Pede elevacao ao abrir: a leitura de \\.\PhysicalDriveN exige
+        # Pede elevacao ao abrir: a leitura de \.\PhysicalDriveN exige
         # privilegio de administrador. O manifesto deixa isso explicito em vez
-        # de falhar com "acesso negado" depois de abrir.
-        if(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/dist/diskeditor.manifest")
-            target_link_options(diskeditor PRIVATE
-                "-Wl,--manifest=${CMAKE_SOURCE_DIR}/dist/diskeditor.manifest")
+        # de falhar com "acesso negado" depois de o usuario escolher um disco.
+        #
+        # O manifesto entra como RECURSO (dist/diskeditor.rc), nao por opcao de
+        # linker: o GNU ld nao tem a opcao --manifest do linker da Microsoft.
+        set(DISCO_RECURSOS "")
+        if(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/dist/diskeditor.rc")
+            set(DISCO_RECURSOS "${CMAKE_SOURCE_DIR}/dist/diskeditor.rc")
         endif()
+
+        add_executable(diskeditor ${DISCO_FONTES_UI} ${DISCO_RECURSOS})
+        target_link_libraries(diskeditor PRIVATE disco imgui)
     endif()
 endif()
 
