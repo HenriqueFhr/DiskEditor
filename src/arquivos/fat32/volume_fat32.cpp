@@ -531,7 +531,9 @@ EspacoLivre VolumeFAT32::espacoLivre() {
     e.nativa = EspacoLivre::Representacao::ListaEncadeada;
     e.onde = "FAT1 + FSInfo";
     // Os clusters 0 e 1 nao existem: suas entradas na FAT estao reservadas para
-    // o descritor de midia e um marcador.
+    // o descritor de midia e um marcador. Elas NAO entram em
+    // `totalDeClusters` - que conta os clusters de DADOS, [2, ultimo] -, e por
+    // isso livres + ocupados + defeituosos fecha o total sem elas.
     e.clustersReservados = 2;
 
     const Cluster ultimo = bpb_.ultimoCluster();

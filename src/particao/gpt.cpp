@@ -271,7 +271,7 @@ void montaParticoes(TabelaDeParticoes& tabela, const Cabecalho& c, const Vetor& 
 }
 
 void preencheConferencia(ConferenciaDaGpt& conf, const Cabecalho& primario,
-                         const Cabecalho& usado, const Vetor& vetorUsado) {
+                         const Vetor& vetorPrimario, const Cabecalho& usado) {
     // Os campos de CRC descrevem sempre o cabecalho PRIMARIO (LBA 1): e sobre
     // ele que o usuario quer o veredito "lido x calculado".
     conf.assinaturaValida = primario.assinatura;
@@ -290,8 +290,13 @@ void preencheConferencia(ConferenciaDaGpt& conf, const Cabecalho& primario,
     conf.ultimoSetorUsavel = usado.ultimoUsavel;
     conf.guidDoDisco = usado.guidDoDisco;
 
-    conf.crcDasEntradasCalculado = vetorUsado.crcCalculado;
-    conf.crcDasEntradasConfere = vetorUsado.crcConfere;
+    // O veredito do CRC do vetor e o do vetor PRIMARIO, para ficar coerente
+    // com o do cabecalho logo acima: dizer "confere" por causa da copia, com o
+    // valor lido vindo do cabecalho primario, esconderia justamente a
+    // corrupcao que a tela precisa mostrar. O estado da copia e relatado em
+    // `copiaDeSeguranca*`.
+    conf.crcDasEntradasCalculado = vetorPrimario.crcCalculado;
+    conf.crcDasEntradasConfere = vetorPrimario.lido && vetorPrimario.crcConfere;
 }
 
 }  // namespace
@@ -450,12 +455,12 @@ TabelaDeParticoes lerGpt(Dispositivo& dispositivo) {
     }
 
     if (usado == nullptr || vetorUsado == nullptr) {
-        preencheConferencia(conf, primario, primario, vetorPrimario);
+        preencheConferencia(conf, primario, vetorPrimario, primario);
         tabela.gpt = conf;
         return tabela;   // formato permanece Nenhum
     }
 
-    preencheConferencia(conf, primario, *usado, *vetorUsado);
+    preencheConferencia(conf, primario, vetorPrimario, *usado);
     montaParticoes(tabela, *usado, *vetorUsado);
     tabela.formato = FormatoDeParticionamento::Gpt;
     tabela.gpt = conf;

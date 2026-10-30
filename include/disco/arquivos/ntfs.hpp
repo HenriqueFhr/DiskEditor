@@ -579,6 +579,9 @@ private:
     void montarInfo();
     void carregarBitmap();
     [[nodiscard]] std::string caminhoDoRegistro(std::uint64_t numero);
+    /// Guarda um achado, sem repetir e com limite: `donoDoCluster` percorre a
+    /// MFT inteira, e sem isso o mesmo aviso entraria uma vez por registro.
+    void anotar(std::string aviso);
 
     DispositivoPtr volume_;
     ntfs::SetorDeBoot boot_;
@@ -597,6 +600,11 @@ private:
     /// problema do ovo e da galinha do NTFS, resolvido lendo o registro 0
     /// diretamente do LCN que o setor de boot informa.
     std::vector<FaixaDeClusters> faixasDaMft_;
+    /// As faixas dos outros metadados vitais, lidas uma vez na montagem porque
+    /// `faixasVitais()` e const e porque descobri-las exige percorrer a MFT.
+    std::vector<FaixaDeClusters> faixasDoMftMirr_;
+    std::vector<FaixaDeClusters> faixasDoLogFile_;
+    std::vector<FaixaDeClusters> faixasDoBitmap_;
     std::vector<std::byte> bitmap_;
     bool bitmapCarregado_{false};
 };
