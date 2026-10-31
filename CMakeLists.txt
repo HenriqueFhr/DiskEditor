@@ -94,7 +94,11 @@ if(EXISTS "${IMGUI_DIR}/imgui.cpp")
         "${IMGUI_DIR}/imgui_demo.cpp"
         "${IMGUI_DIR}/backends/imgui_impl_win32.cpp"
         "${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp")
-    target_include_directories(imgui PUBLIC "${IMGUI_DIR}" "${IMGUI_DIR}/backends")
+    # SYSTEM: o ImGui e codigo de terceiros, e os avisos dele nao sao nossos
+    # para corrigir. Sem isto, incluir imgui_internal.h (necessario para o
+    # DockBuilder) despeja dezenas de avisos de conversao que escondem os
+    # avisos reais do projeto.
+    target_include_directories(imgui SYSTEM PUBLIC "${IMGUI_DIR}" "${IMGUI_DIR}/backends")
     target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
     if(WIN32)
         target_link_libraries(imgui PUBLIC opengl32 gdi32 dwmapi user32 imm32 shell32 ole32)

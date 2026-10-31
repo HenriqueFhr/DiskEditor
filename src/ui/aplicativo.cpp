@@ -16,6 +16,8 @@
 // dependencias do trabalho em exatamente um item: o proprio ImGui.
 // ---------------------------------------------------------------------------
 #include "imgui.h"
+// O DockBuilder, que monta o arranjo padrao de paineis, e API interna.
+#include "imgui_internal.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_win32.h"
 
@@ -29,6 +31,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -296,6 +299,54 @@ void desenharPaineis(Sessao& sessao) {
     }
 }
 
+/// Monta o arranjo padrao de paineis na primeira execucao.
+///
+/// Sem isto o ImGui abre cada painel como janela solta sobre o espaco de
+/// ancoragem, empilhadas na mesma posicao - o usuario recebe um amontoado e
+/// tem de arrastar tudo. O arranjo abaixo segue as CAMADAS, da esquerda para a
+/// direita: o alvo e as particoes a esquerda, a visao crua no centro, a
+/// navegacao do sistema de arquivos a direita, e as metricas embaixo.
+///
+/// So e chamado quando nao ha layout gravado: a partir dai o arquivo .ini
+/// manda, e o que o usuario arrumou e respeitado.
+void montarArranjoPadrao(ImGuiID raiz) {
+    ImGui::DockBuilderRemoveNode(raiz);
+    ImGui::DockBuilderAddNode(raiz, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(raiz, ImGui::GetMainViewport()->WorkSize);
+
+    ImGuiID centro = raiz;
+    const ImGuiID esquerda = ImGui::DockBuilderSplitNode(centro, ImGuiDir_Left, 0.26f,
+                                                         nullptr, &centro);
+    const ImGuiID direita = ImGui::DockBuilderSplitNode(centro, ImGuiDir_Right, 0.34f,
+                                                        nullptr, &centro);
+    const ImGuiID abaixo = ImGui::DockBuilderSplitNode(centro, ImGuiDir_Down, 0.34f,
+                                                       nullptr, &centro);
+    const ImGuiID direitaBaixo = ImGui::DockBuilderSplitNode(direita, ImGuiDir_Down, 0.45f,
+                                                             nullptr, nullptr);
+
+    // Camada 1 e 2 a esquerda: de onde vem o byte.
+    ImGui::DockBuilderDockWindow("Dispositivo", esquerda);
+    ImGui::DockBuilderDockWindow("Particoes", esquerda);
+    ImGui::DockBuilderDockWindow("Ajuda", esquerda);
+
+    // Camada 4 no centro: a visao crua, que e o centro de um disk editor.
+    ImGui::DockBuilderDockWindow("Hexadecimal", centro);
+
+    // Camada 3 a direita: navegacao em cima, detalhe do arquivo embaixo.
+    ImGui::DockBuilderDockWindow("Navegacao", direita);
+    ImGui::DockBuilderDockWindow("Clusters do arquivo", direitaBaixo);
+    ImGui::DockBuilderDockWindow("Mapa de ocupacao", direitaBaixo);
+
+    // Camadas 0 e 1 embaixo: as metricas, em abas.
+    ImGui::DockBuilderDockWindow("Cache de setores", abaixo);
+    ImGui::DockBuilderDockWindow("Escalonador de E/S", abaixo);
+    ImGui::DockBuilderDockWindow("Tarefas", abaixo);
+    ImGui::DockBuilderDockWindow("Travas e impasses", abaixo);
+    ImGui::DockBuilderDockWindow("Desfazer e protecao", abaixo);
+
+    ImGui::DockBuilderFinish(raiz);
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -340,6 +391,11 @@ int executarAplicativo(int argc, char** argv) {
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.IniFilename = "diskeditor-layout.ini";   // a posicao dos paineis persiste
 
+    // Precisa ser conferido ANTES de o ImGui carregar o arquivo: se ja existe
+    // layout gravado, o arranjo padrao nao deve sobrescrever o que o usuario
+    // arrumou.
+    const bool havaLayoutGravado = std::filesystem::exists(io.IniFilename);
+
     carregarFonte();
     aplicarEstilo();
 
@@ -364,6 +420,7 @@ int executarAplicativo(int argc, char** argv) {
     }
 
     bool mostrarDemonstracaoDoImGui = false;
+    bool primeiroQuadro = true;
     constexpr ImVec4 kCorDeFundo(0.09f, 0.10f, 0.12f, 1.00f);
 
     while (!gEncerrar) {
@@ -389,7 +446,12 @@ int executarAplicativo(int argc, char** argv) {
 
         // O espaco de ancoragem ocupa a janela inteira; os paineis se
         // encaixam nele. E o equivalente do arranjo do ImHex.
-        ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
+        const ImGuiID raizDaAncoragem = ImGui::DockSpaceOverViewport(
+            0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
+        if (primeiroQuadro) {
+            primeiroQuadro = false;
+            if (!havaLayoutGravado) montarArranjoPadrao(raizDaAncoragem);
+        }
 
         desenharMenu(sessao, mostrarDemonstracaoDoImGui);
         desenharPaineis(sessao);

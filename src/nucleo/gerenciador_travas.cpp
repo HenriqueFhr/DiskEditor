@@ -123,6 +123,30 @@ struct Grafo {
 
 }  // namespace
 
+namespace {
+
+/// Conta quem esta dormindo dentro de `adquirir`, para que o destrutor do
+/// gerenciador nao destrua o estado debaixo de uma thread que ainda vai acordar.
+/// O decremento e a notificacao acontecem COM A TRAVA AINDA SEGURA (este objeto
+/// e declarado depois do `unique_lock`, logo e destruido antes dele), e o
+/// destrutor do gerenciador so consegue reavancar depois que a trava e solta -
+/// e nesse ponto a thread que dormia nao toca mais em nada.
+template <typename ImplT>
+class ContagemDeEspera {
+public:
+    explicit ContagemDeEspera(ImplT& impl) : impl_(impl) { ++impl_.dormindoEmAdquirir; }
+    ~ContagemDeEspera() {
+        if (--impl_.dormindoEmAdquirir == 0) impl_.semEsperas.notify_all();
+    }
+    ContagemDeEspera(const ContagemDeEspera&)            = delete;
+    ContagemDeEspera& operator=(const ContagemDeEspera&) = delete;
+
+private:
+    ImplT& impl_;
+};
+
+}  // namespace
+
 // ---------------------------------------------------------------------------
 
 struct GerenciadorDeTravas::Impl {
@@ -131,6 +155,8 @@ struct GerenciadorDeTravas::Impl {
     mutable std::mutex mtx;
     std::condition_variable mudou;          ///< o estado das travas mudou
     std::condition_variable relogio;        ///< so para a deteccao periodica
+    std::condition_variable semEsperas;     ///< ninguem mais dormindo em adquirir
+    std::size_t dormindoEmAdquirir{0};      ///< quantos estao dentro do wait
     TravaDeRecurso travas[kQuantosRecursos];
     std::map<std::uint64_t, std::vector<Recurso>> detidos;  ///< para a ordem total
     std::set<std::uint64_t> vitimas;        ///< escolhidas pela correcao
@@ -276,7 +302,10 @@ Grafo GerenciadorDeTravas::Impl::montarGrafo() const {
 DiagnosticoDeImpasse GerenciadorDeTravas::Impl::diagnosticar() const {
     DiagnosticoDeImpasse dg;
     const Grafo g = montarGrafo();
-    if (g.nos.empty()) return dg;
+    if (g.nos.empty()) {
+        dg.passosDaReducao.emplace_back("grafo vazio: nada a reduzir");
+        return dg;
+    }
 
     // -- 1. busca de ciclo em profundidade --------------------------------
     // Num grafo de alocacao com um recurso de uma instancia por vez, ciclo e
@@ -366,9 +395,11 @@ DiagnosticoDeImpasse GerenciadorDeTravas::Impl::diagnosticar() const {
         irredutiveis.insert(g.nos[i].tarefa);
         dg.tarefasEmImpasse.push_back(g.nos[i].tarefa);
     }
-    if (dg.passosDaReducao.empty()) {
-        dg.passosDaReducao.emplace_back("grafo vazio: nada a reduzir");
-    } else if (irredutiveis.empty()) {
+    // ATENCAO: o veredito da reducao NAO pode sair de `passosDaReducao` estar
+    // vazia. Um grafo que e um ciclo puro - o impasse classico das duas tarefas
+    // - nao reduz NENHUM no, logo nao gera nenhum passo. Quem decide e o que
+    // sobrou vivo: `irredutiveis`. O caso do grafo vazio ja saiu la em cima.
+    if (irredutiveis.empty()) {
         dg.passosDaReducao.emplace_back(
             "grafo totalmente reduzido: nao ha impasse");
     } else {
@@ -531,12 +562,16 @@ GerenciadorDeTravas::GerenciadorDeTravas(Config config) : d(std::make_unique<Imp
 
 GerenciadorDeTravas::~GerenciadorDeTravas() {
     {
-        std::lock_guard<std::mutex> trava(d->mtx);
+        std::unique_lock<std::mutex> trava(d->mtx);
         d->encerrando = true;
+        d->relogio.notify_all();
+        // Ninguem pode ficar dormindo num pedido que nunca sera atendido.
+        d->mudou.notify_all();
+        // E ninguem pode ainda estar DENTRO de `adquirir` quando o estado for
+        // destruido: esperar o esvaziamento e o que impede a thread que acorda
+        // de tocar numa trava e numa fila que ja deixaram de existir.
+        d->semEsperas.wait(trava, [this] { return d->dormindoEmAdquirir == 0; });
     }
-    d->relogio.notify_all();
-    // Ninguem pode ficar dormindo num pedido que nunca sera atendido.
-    d->mudou.notify_all();
     if (d->detector.joinable()) d->detector.join();
 }
 
@@ -553,7 +588,19 @@ GerenciadorDeTravas::Guarda GerenciadorDeTravas::adquirir(std::uint64_t idDaTare
         // e o que torna o impasse visivel no grafo enquanto ele acontece.
         d->estadoDe(r).pedidos.push_back(Elo{idDaTarefa, m, Relogio::now()});
         d->mudou.notify_all();
-        while (!d->podeConceder(r, idDaTarefa, m)) {
+        // Declarada DEPOIS do unique_lock: destruida antes dele, portanto com a
+        // trava ainda segura. Ver ContagemDeEspera.
+        ContagemDeEspera conta(*d);
+        for (;;) {
+            // A MARCA DE VITIMA E CONFERIDA ANTES da disponibilidade, e nao
+            // depois. Se a ordem fosse a inversa, a vitima cuja espera por acaso
+            // se tornasse atendivel - o que acontece justamente quando a
+            // correcao solta o grafo - sairia do laco com a trava concedida,
+            // sem nunca saber que foi escolhida. Dois males de uma vez: a
+            // correcao do impasse perderia o efeito pretendido (ninguem
+            // desistiria do trabalho) e a marca ficaria em `vitimas` para
+            // envenenar a PROXIMA espera da mesma tarefa, com um
+            // ImpasseDetectado sem impasse algum.
             if (d->vitimas.count(idDaTarefa) != 0) {
                 d->vitimas.erase(idDaTarefa);
                 d->removerPedido(idDaTarefa, r);
@@ -564,6 +611,7 @@ GerenciadorDeTravas::Guarda GerenciadorDeTravas::adquirir(std::uint64_t idDaTare
                     << nomeDoRecurso(r) << "'";
                 throw ImpasseDetectado(msg.str());
             }
+            if (d->podeConceder(r, idDaTarefa, m)) break;
             if (d->encerrando) {
                 d->removerPedido(idDaTarefa, r);
                 throw std::runtime_error("gerenciador de travas em encerramento");

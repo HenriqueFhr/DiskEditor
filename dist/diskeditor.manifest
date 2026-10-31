@@ -5,21 +5,38 @@
   <description>DiskEditor - acesso ao disco abaixo do sistema de arquivos</description>
 
   <!--
-    Pedir elevacao ao abrir.
+    Executa com o privilegio de quem chamou (asInvoker), NAO pedindo elevacao.
 
-    Ler setores de \.\PhysicalDriveN e uma operacao privilegiada: sem token
-    elevado, CreateFileW devolve ERROR_ACCESS_DENIED. Declarar a exigencia no
-    manifesto faz o Windows pedir a confirmacao ANTES de a janela abrir, em vez
-    de o programa falhar depois de o usuario escolher um disco.
+    A decisao merece registro, porque a alternativa parecia obvia. Ler setores
+    de \.\PhysicalDriveN e operacao privilegiada: sem token elevado,
+    CreateFileW devolve ERROR_ACCESS_DENIED. Seria tentador declarar
+    requireAdministrator e resolver de uma vez.
 
-    O programa continua util sem elevacao: a enumeracao de discos e a consulta
-    de geometria nao sao privilegiadas, e o trabalho sobre arquivos de imagem
-    funciona com usuario comum.
+    Nao foi feito, por tres razoes:
+
+     1. a maior parte do programa NAO precisa de elevacao - enumerar discos,
+        consultar geometria e todo o trabalho sobre arquivos de imagem (que e
+        onde a escrita e exercitada) funcionam com usuario comum. Exigir
+        administrador para abrir a janela cobraria um privilegio que a maioria
+        das sessoes nao vai usar;
+
+     2. um programa que escreve em setor cru NAO deve rodar elevado por
+        padrao. O privilegio minimo necessario e uma regra de seguranca, e
+        aqui ela e literal: sem elevacao, um erro de endereco nao tem como
+        corromper o disco do sistema;
+
+     3. o proprio comportamento e material didatico. A ferramenta mostra na
+        tela que a enumeracao funciona e a leitura e negada, com o codigo de
+        erro - que e a fronteira entre modo usuario e modo nucleo aparecendo
+        em funcionamento, e nao como afirmacao num relatorio.
+
+    Quem precisa ler o disco fisico abre o programa como administrador
+    deliberadamente; a interface diz isso quando a leitura e negada.
   -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
       </requestedPrivileges>
     </security>
   </trustInfo>

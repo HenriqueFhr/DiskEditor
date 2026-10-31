@@ -1,118 +1,112 @@
-# Ponto de retomada — 29/10/2026
+# Ponto de retomada — 30/10/2026
 
-Trabalho pausado por limite de uso. Este arquivo diz exatamente onde paramos e
-o que fazer a seguir. Para retomar, basta pedir: **"continue de `docs/RETOMAR.md`"**.
+Estado exato do projeto e o que falta. Para retomar, peça:
+**"continue de `docs/RETOMAR.md`"**.
 
 ---
 
-## 1. Decisões já tomadas (não reabrir)
+## 1. Decisões fechadas (não reabrir)
 
 - **C++20**, GCC 14 portátil em `C:\Users\henri\devtools` (não instalado no
   sistema; para remover, apagar a pasta). Compila com `.\compilar.ps1`.
 - **Dear ImGui 1.92.9b, branch `docking`**, em `external/imgui` — única
-  dependência externa. Backends Win32 + OpenGL 3 (sem GLFW).
-- **Ancoragem ligada, multi-viewport desligado** (ver comentário no topo de
-  `src/ui/aplicativo.cpp`).
-- **Ligação estática**: o trabalho é entregue como um `.exe` único.
-- **Identificadores e comentários em português**; sem acentuação dentro de
+  dependência externa. Backends Win32 + OpenGL 3, sem GLFW.
+- Ancoragem ligada, multi-viewport desligado.
+- **Ligação estática**: o trabalho é um `.exe` único.
+- Identificadores e comentários em **português**; sem acentuação dentro de
   código C++, com acentuação nos arquivos Markdown.
-- O protótipo em Python foi **abandonado** (fica em
-  `..\diskeditor_backup_v1\`, apenas como referência de lógica).
-- Contrato completo em **`docs/ARQUITETURA.md`** — camadas, regras invioláveis,
-  propriedade de arquivos, convenções, vínculo com a ementa.
-- Levantamento da ementa (~190 tópicos dos 17 PDFs) em
-  **`docs/ementa/topicos-01-10.md`** e **`topicos-11-17.md`**.
+- O protótipo em Python foi **abandonado** (fica fora do repositório, em
+  `..\diskeditor_backup_v1\`, só como referência de lógica).
+- Contrato completo em **`docs/ARQUITETURA.md`**. Ementa levantada
+  (~190 tópicos) em **`docs/ementa/`**.
 
-## 2. Verificado funcionando
+## 2. O que está pronto e verificado
 
-| O que | Como foi comprovado |
+**190 casos de teste passando, zero avisos de compilação.** Os dois
+executáveis compilam e linkam: `diskeditor.exe` (27,3 MB) e
+`disco-cli.exe` (17,9 MB), estáticos.
+
+| Camada | Módulo | Testes |
+|---|---|---|
+| 0 | bytes: endianness, CRC32, GUID da UEFI, UTF-16, datas | 8 |
+| 0 | gerenciador de tarefas: PCB, estados, FORK/JOIN, semáforos, produtor/consumidor | 18 |
+| 1 | imagem, disco físico Windows, recorte de volume (base+limite) | — |
+| 1 | cache de setores: 6 políticas de substituição, ETP, métricas | 14 |
+| 1 | escalonador de E/S: 9 políticas, turnaround, deslocamento do cabeçote | 12 |
+| 1 | registro de desfazer e faixas protegidas | 30 |
+| 2 | MBR, cadeia estendida | 15 |
+| 2 | GPT, dois CRC32, cópia de segurança | 22 |
+| 3 | FAT32 completo + fábrica de imagem byte a byte | 27 |
+| 3 | NTFS: fixup, MFT, atributos, data runs, índices `$I30`, `$Bitmap` | 44 |
+| 4 | CLI: `discos`, `info`, `hex`, `particoes`, `volume`, `ls`, `clusters`, `cat`, `dono`, `livres`, `metadados`, `criar-imagem` | — |
+| 4 | GUI: casca (janela, dock space, menu por camada, barra de estado), painel de dispositivo, editor hexadecimal | — |
+
+**Verificado de ponta a ponta** sobre a imagem gerada pela fábrica: tabela de
+partições com a lacuna de 1 MiB relatada; `ls` com o arquivo apagado aparecendo
+como `?EGREDO.TXT`; nome longo de 38 caracteres remontado; o arquivo
+fragmentado com as 12 descontinuidades e o slack de 24 bytes; o espaço livre
+nas três representações dos slides com o custo de cada uma.
+
+**Números que os testes já medem**, para o relatório:
+- ocupação monotarefa ~31% × multitarefa ~81–96% (slide 05)
+- ~125 mil giros queimados na espera ocupada do test-and-set (slide 09)
+- gargalo produtor/consumidor contado nos dois sentidos (slide 08)
+
+## 3. Em andamento (três agentes, 30/10)
+
+| Frente | Entrega |
 |---|---|
-| Toolchain | GCC 14.2, CMake, Ninja 1.12.1, GDB 15.2 |
-| Camada 0 (bytes, CRC32, GUID, UTF-16, datas) | `teste_bytes` — 8 casos passando |
-| Camada 1 (imagem + disco físico) | `disco-cli info` e `hex` sobre imagem |
-| Enumeração do disco real | `disco-cli discos` → `\\.\PhysicalDrive0`, WD SN740, 238,47 GiB, setor 512/4096, marcado como disco do sistema |
-| Operação privilegiada | sem elevação, `ERROR_ACCESS_DENIED` com mensagem explicativa, código de saída 2 |
-| Executável estático | roda sem DLL do MinGW no PATH |
+| Testes de sincronização | `tests/teste_travas.cpp`, `teste_banqueiro.cpp` — os dois módulos (711 + 274 linhas) **nunca foram executados** |
+| Painéis da GUI | partições, navegação, clusters, mapa, cache, escalonador, tarefas, travas, desfazer, ajuda |
+| Modo didático | `src/didatico/` + comandos `mapa`, `alocacao`, `slack`, `tarefas`, `travas`, `banqueiro`, `bench`, `editar`, `didatico` |
 
-## 3. Estado de cada módulo
+Se algum deles for interrompido: o trabalho parcial fica em disco e é
+commitado. Audite o que existe antes de reescrever — foi assim que os módulos
+anteriores foram recuperados.
 
-| Módulo | Estado |
-|---|---|
-| Infraestrutura, camada 0, camada 1 | **pronto e testado** (commit `f0e6642`) |
-| Documentação (`PROJETO_DISKEDITOR.md`, `README.md`) | **pronto** |
-| Casca da GUI (`src/ui/aplicativo.cpp`, `sessao.cpp`) | **escrita, ainda não compilada com sucesso** — ver item 4.1 |
-| Dispositivo (cache, escalonador, desfazer, pilha) | parcial no disco, agente interrompido |
-| Partições (MBR, GPT) | parcial no disco, agente interrompido |
-| FAT32 | cabeçalho pronto, fontes parciais |
-| NTFS | cabeçalho pronto, fontes parciais |
-| Concorrência (tarefas, travas, banqueiro) | **não começado** no disco |
-| Painéis da GUI | **não começados** |
-| Modo didático | **não começado** |
+## 4. O que falta depois disso
 
-Tudo o que está no disco foi commitado, inclusive o parcial — nada se perdeu.
+1. **Conferir o que os três agentes entregarem** — compilar, rodar, e rodar os
+   testes de concorrência 20+ vezes (teste que passa uma vez pode falhar na
+   vigésima).
+2. **Ver a janela funcionando.** Nenhuma sessão até agora conseguiu abrir a
+   GUI — ela compila e linka, mas nunca foi executada. Rodar
+   `.\build\diskeditor.exe` e conferir os painéis é obrigatório antes de
+   considerar a camada 4 pronta.
+3. **Escrita em alvo real**: exercitar `editar` e o desfazer sobre a imagem de
+   demonstração e sobre um pendrive descartável.
+4. **Relatório final** e roteiro de apresentação, puxando dos comentários do
+   código (eles foram escritos para virar texto) e das saídas reais dos
+   comandos.
+5. **Etapa opcional**: cartão SD de Raspberry Pi (boot FAT32 + rootfs ext4) —
+   exigiria um leitor de ext4, que não existe no projeto.
 
-## 4. Próximos passos, em ordem
+## 5. Teste no disco real — precisa de janela elevada
 
-### 4.1 Primeiro de tudo: fechar o que ficou pela metade
-Os cinco agentes de desenvolvimento foram interrompidos no meio. Antes de
-qualquer coisa nova, **conferir arquivo por arquivo o que está completo** e
-terminar o que falta. Verificar com:
-
-```powershell
-.\compilar.ps1 -Alvo disco          # a biblioteca precisa compilar
-.\compilar.ps1 -Testar              # os testes existentes precisam passar
-```
-
-Uma correção já identificada e **já aplicada**: `GerenciadorDeTarefas` e
-`GerenciadorDeTravas` passaram a ter dois construtores em vez de
-`Config config = {}`, porque o GCC não aceita `{}` como argumento padrão de um
-agregado aninhado enquanto a classe externa está incompleta. Quem implementar
-esses dois precisa definir **as duas** sobrecargas.
-
-### 4.2 Ordem de conclusão
-1. **Concorrência** (`src/nucleo/gerenciador_tarefas.cpp`, `gerenciador_travas.cpp`,
-   `banqueiro.cpp`) — é o que falta para a GUI linkar, porque a `Sessao` tem um
-   `GerenciadorDeTarefas` e um `GerenciadorDeTravas` por valor.
-2. **Dispositivo** — terminar cache, escalonador, desfazer e `montarPilha`.
-3. **Partições** — MBR com cadeia estendida, GPT com os dois CRC32 e a cópia.
-4. **FAT32** — inclusive a fábrica de imagem de teste, que é a base dos testes
-   de todos os outros módulos.
-5. **NTFS** — na ordem de prioridade do item 6.
-6. **Painéis da GUI** — um arquivo por painel em `src/ui/`, registrando-se com
-   `RegistraPainel<T>`; a casca já desenha tudo o que estiver registrado.
-   Painéis previstos: discos e geometria; partições (MBR/GPT campo a campo);
-   navegação em árvore; clusters de um arquivo (tabela cluster/LBA/offset);
-   editor hexadecimal; mapa de ocupação; métricas do cache; métricas do
-   escalonador; tarefas e estados; travas e grafo de impasse; modo didático.
-7. **Comandos da CLI** em `src/cli/` — `abrirAlvo` e `montarDaLinhaDeComando`
-   estão declarados em `include/disco/cli/comando.hpp` e ainda não
-   implementados. Comandos previstos: `particoes`, `mapa`, `ls`, `cat`,
-   `clusters`, `dono`, `alocacao`, `livres`, `slack`, `metadados`, `editar`,
-   `tarefas`, `travas`, `banqueiro`, `bench`.
-8. **Modo didático** (`src/didatico/`) — o conceito do slide ao lado do número
-   medido, para a apresentação.
-9. **Etapa opcional**: cartão SD de Raspberry Pi (boot FAT32 + rootfs ext4).
-
-### 4.3 Teste no disco real — precisa de janela elevada
-A leitura de setores do disco físico exige administrador, o que não é possível
-de dentro desta sessão. Para conferir a GPT real deste computador, rodar numa
-janela de terminal **como administrador**:
+A leitura de setores do disco físico exige administrador, o que **não é
+possível de dentro de uma sessão do Claude Code**. Numa janela de terminal
+**como administrador**:
 
 ```powershell
 cd C:\Users\henri\Documents\diskeditor
-.\build\disco-cli.exe particoes \\.\PhysicalDrive0
-.\build\disco-cli.exe hex \\.\PhysicalDrive0 1 -n 1    # cabecalho GPT: "EFI PART"
+.\build\disco-cli.exe discos
+.\build\disco-cli.exe particoes \\.\PhysicalDrive0 --detalhe
+.\build\disco-cli.exe hex \\.\PhysicalDrive0 1 -n 1      # deve comecar com "EFI PART"
+.\build\disco-cli.exe volume \\.\PhysicalDrive0 --particao=1   # EFI System, FAT32
+.\build\disco-cli.exe ls \\.\PhysicalDrive0 --particao=3        # C:, NTFS
 ```
 
 Esperado: GPT com 6 partições — EFI System (FAT32, ~0,3 GB), Microsoft
 Reserved (~16 MB), `C:` (NTFS, 216,8 GB, cluster de 4 KiB) e três de
-recuperação.
+recuperação. Sem elevação, `CreateFileW` devolve `ERROR_ACCESS_DENIED` com a
+explicação do programa, e isso é usado no trabalho como caso concreto de
+instrução privilegiada.
 
-## 5. Avisos de segurança que continuam valendo
+## 6. Avisos de segurança
 
-- Escrita **somente** em arquivos `.img`, discos virtuais VHD/VHDX e pendrives
-  de teste. Nunca no `C:`.
+- Escrita **somente** em `.img`, discos virtuais VHD/VHDX e pendrives de
+  teste. Nunca no `C:`.
 - O disco do sistema é aberto em somente leitura mesmo que a escrita seja
-  pedida (`Sessao::abrirDiscoFisico` força isso).
-- As faixas vitais (tabela de partições, FAT, MFT, `$Bitmap`, setor de boot)
-  são recusadas pelo `RegistroDeDesfazer`.
+  pedida — `abrirAlvo` recusa antes de abrir, e a `Sessao` força o mesmo.
+- Faixas vitais (tabela de partições, FAT, MFT, `$Bitmap`, setor de boot) são
+  recusadas pelo `RegistroDeDesfazer`.
