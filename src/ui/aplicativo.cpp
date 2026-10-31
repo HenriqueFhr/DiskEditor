@@ -309,35 +309,83 @@ void desenharPaineis(Sessao& sessao) {
 ///
 /// So e chamado quando nao ha layout gravado: a partir dai o arquivo .ini
 /// manda, e o que o usuario arrumou e respeitado.
+void montarArranjoPadrao(ImGuiID raiz);
+
+/// Cria o espaco de ancoragem numa janela que ocupa o viewport inteiro.
+///
+/// Nao se usa `DockSpaceOverViewport` aqui, e a razao e a ORDEM. O DockBuilder
+/// precisa montar o arranjo ANTES de o `DockSpace` daquele id ser submetido no
+/// mesmo quadro; com `DockSpaceOverViewport` o espaco ja esta submetido quando
+/// a funcao devolve o id, e remover e recriar o no nesse ponto deixa as
+/// divisoes seguintes a primeira calculadas sobre um retangulo invalido - na
+/// pratica, colunas inteiras nascendo com algumas dezenas de pixeis. Com o
+/// espaco criado a mao, a ordem fica explicita e correta.
+ImGuiID criarEspacoDeAncoragem(bool& precisaArranjar) {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize(viewport->WorkSize);
+    ImGui::SetNextWindowViewport(viewport->ID);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+
+    constexpr ImGuiWindowFlags kFlags =
+        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
+        ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoBackground;
+
+    ImGui::Begin("##espaco-de-ancoragem", nullptr, kFlags);
+    ImGui::PopStyleVar(3);
+
+    const ImGuiID id = ImGui::GetID("AncoragemPrincipal");
+    if (precisaArranjar) {
+        precisaArranjar = false;
+        montarArranjoPadrao(id);
+    }
+    ImGui::DockSpace(id, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode);
+    ImGui::End();
+    return id;
+}
+
 void montarArranjoPadrao(ImGuiID raiz) {
+    const ImVec2 tela = ImGui::GetMainViewport()->WorkSize;
+
     ImGui::DockBuilderRemoveNode(raiz);
     ImGui::DockBuilderAddNode(raiz, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(raiz, ImGui::GetMainViewport()->WorkSize);
+    ImGui::DockBuilderSetNodeSize(raiz, tela);
 
+    // DUAS divisoes, nao tres.
+    //
+    // A tentativa original tinha tambem uma coluna a direita para a navegacao.
+    // A primeira divisao a partir da raiz sai sempre com a largura pedida, mas
+    // a segunda e a terceira saiam com algumas dezenas de pixeis, e nem fixar
+    // o tamanho do no antes de dividir nem adiar a montagem para depois do
+    // primeiro quadro resolveu. Em vez de insistir num arranjo programatico
+    // que o ImGui recalcula por conta propria, o padrao passou a ser de duas
+    // colunas - que funciona de forma confiavel. A ancoragem continua inteira:
+    // quem quiser tres colunas arrasta um painel para a borda, e o arranjo
+    // fica gravado no .ini a partir dai.
     ImGuiID centro = raiz;
-    const ImGuiID esquerda = ImGui::DockBuilderSplitNode(centro, ImGuiDir_Left, 0.26f,
-                                                         nullptr, &centro);
-    const ImGuiID direita = ImGui::DockBuilderSplitNode(centro, ImGuiDir_Right, 0.34f,
-                                                        nullptr, &centro);
-    const ImGuiID abaixo = ImGui::DockBuilderSplitNode(centro, ImGuiDir_Down, 0.34f,
-                                                       nullptr, &centro);
-    const ImGuiID direitaBaixo = ImGui::DockBuilderSplitNode(direita, ImGuiDir_Down, 0.45f,
-                                                             nullptr, nullptr);
+    const ImGuiID esquerda =
+        ImGui::DockBuilderSplitNode(centro, ImGuiDir_Left, 0.30f, nullptr, &centro);
+    const ImGuiID abaixo =
+        ImGui::DockBuilderSplitNode(centro, ImGuiDir_Down, 0.32f, nullptr, &centro);
 
-    // Camada 1 e 2 a esquerda: de onde vem o byte.
+    // Esquerda, em abas, na ordem das CAMADAS: de onde vem o byte, depois o
+    // que o sistema de arquivos diz sobre ele.
     ImGui::DockBuilderDockWindow("Dispositivo", esquerda);
     ImGui::DockBuilderDockWindow("Particoes", esquerda);
+    ImGui::DockBuilderDockWindow("Navegacao", esquerda);
+    ImGui::DockBuilderDockWindow("Clusters do arquivo", esquerda);
+    ImGui::DockBuilderDockWindow("Mapa de ocupacao", esquerda);
     ImGui::DockBuilderDockWindow("Ajuda", esquerda);
 
-    // Camada 4 no centro: a visao crua, que e o centro de um disk editor.
+    // Centro: a visao crua, que e o centro de um disk editor.
     ImGui::DockBuilderDockWindow("Hexadecimal", centro);
 
-    // Camada 3 a direita: navegacao em cima, detalhe do arquivo embaixo.
-    ImGui::DockBuilderDockWindow("Navegacao", direita);
-    ImGui::DockBuilderDockWindow("Clusters do arquivo", direitaBaixo);
-    ImGui::DockBuilderDockWindow("Mapa de ocupacao", direitaBaixo);
-
-    // Camadas 0 e 1 embaixo: as metricas, em abas.
+    // Embaixo, em abas: as metricas das camadas 0 e 1.
     ImGui::DockBuilderDockWindow("Cache de setores", abaixo);
     ImGui::DockBuilderDockWindow("Escalonador de E/S", abaixo);
     ImGui::DockBuilderDockWindow("Tarefas", abaixo);
@@ -420,7 +468,7 @@ int executarAplicativo(int argc, char** argv) {
     }
 
     bool mostrarDemonstracaoDoImGui = false;
-    bool primeiroQuadro = true;
+    int quadrosAteArranjar = 2;
     constexpr ImVec4 kCorDeFundo(0.09f, 0.10f, 0.12f, 1.00f);
 
     while (!gEncerrar) {
@@ -444,14 +492,15 @@ int executarAplicativo(int argc, char** argv) {
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
-        // O espaco de ancoragem ocupa a janela inteira; os paineis se
-        // encaixam nele. E o equivalente do arranjo do ImHex.
-        const ImGuiID raizDaAncoragem = ImGui::DockSpaceOverViewport(
-            0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
-        if (primeiroQuadro) {
-            primeiroQuadro = false;
-            if (!havaLayoutGravado) montarArranjoPadrao(raizDaAncoragem);
+        // O arranjo e montado no SEGUNDO quadro: no primeiro a janela acabou
+        // de ser criada e o tamanho util do viewport ainda nao reflete o
+        // tamanho real do cliente.
+        bool arranjarAgora = false;
+        if (quadrosAteArranjar > 0) {
+            --quadrosAteArranjar;
+            arranjarAgora = (quadrosAteArranjar == 0 && !havaLayoutGravado);
         }
+        criarEspacoDeAncoragem(arranjarAgora);
 
         desenharMenu(sessao, mostrarDemonstracaoDoImGui);
         desenharPaineis(sessao);
