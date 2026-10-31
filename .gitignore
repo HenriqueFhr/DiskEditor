@@ -26,3 +26,6 @@ Disk/
 # Sistema
 Thumbs.db
 desktop.ini
+
+# Configuracao do Maestri (ferramenta de orquestracao, nao faz parte do trabalho)
+.maestri/
