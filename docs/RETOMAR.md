@@ -1,4 +1,4 @@
-# Ponto de retomada — 30/10/2026
+# Ponto de retomada — 31/10/2026
 
 Estado exato do projeto e o que falta. Para retomar, peça:
 **"continue de `docs/RETOMAR.md`"**.
@@ -64,22 +64,21 @@ Se algum deles for interrompido: o trabalho parcial fica em disco e é
 commitado. Audite o que existe antes de reescrever — foi assim que os módulos
 anteriores foram recuperados.
 
-## 4. O que falta depois disso
+## 4. O que falta
 
-1. **Conferir o que os três agentes entregarem** — compilar, rodar, e rodar os
-   testes de concorrência 20+ vezes (teste que passa uma vez pode falhar na
-   vigésima).
-2. **Ver a janela funcionando.** Nenhuma sessão até agora conseguiu abrir a
-   GUI — ela compila e linka, mas nunca foi executada. Rodar
-   `.\build\diskeditor.exe` e conferir os painéis é obrigatório antes de
-   considerar a camada 4 pronta.
-3. **Escrita em alvo real**: exercitar `editar` e o desfazer sobre a imagem de
-   demonstração e sobre um pendrive descartável.
-4. **Relatório final** e roteiro de apresentação, puxando dos comentários do
-   código (eles foram escritos para virar texto) e das saídas reais dos
-   comandos.
-5. **Etapa opcional**: cartão SD de Raspberry Pi (boot FAT32 + rootfs ext4) —
-   exigiria um leitor de ext4, que não existe no projeto.
+1. **Escrita em alvo fisico.** O ciclo `editar` - `desfazer` foi exercitado e
+   verificado sobre imagem (SHA-256 identico ao original depois de desfazer),
+   mas **nunca** sobre um pendrive ou disco virtual VHD.
+2. **Ler o disco real.** A GPT, a particao EFI e o `C:` deste computador nunca
+   foram lidos: exige janela elevada (secao 5). E o teste que falta para o
+   trabalho afirmar que funciona no disco do PC, e nao so em imagens.
+3. **Reaplicar os mutantes sobreviventes** da varredura de
+   `gerenciador_travas.cpp` contra os casos escritos para cobri-los. Cobrir um
+   buraco sem reverificar deixa a correcao sem prova.
+4. **Relatorio final** e roteiro de apresentacao, puxando dos comentarios do
+   codigo (foram escritos para virar texto) e das saidas reais dos comandos.
+5. **Etapa opcional**: cartao SD de Raspberry Pi (boot FAT32 + rootfs ext4),
+   que exigiria um leitor de ext4, inexistente no projeto.
 
 ## 5. Teste no disco real — precisa de janela elevada
 
