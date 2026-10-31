@@ -231,7 +231,7 @@ int comandoTarefas(const Argumentos& args) {
     auto volume = montarDaLinhaDeComando(args, pilha);
     const auto& v = volume.sistema->info();
 
-    const auto divisoes = static_cast<std::size_t>(args.opcaoNumero("divisoes", 8));
+    auto divisoes = static_cast<std::size_t>(std::max<long long>(1, args.opcaoNumero("divisoes", 8)));
     const bool comparar = args.temOpcao("comparar");
     const bool monotarefa = args.temOpcao("monotarefa");
 
@@ -288,12 +288,16 @@ int comandoTarefas(const Argumentos& args) {
                                   retrato->mensagem);
         }
 
+        // Mais divisoes que arquivos criaria tarefas sem trabalho, e o PCB delas
+        // so mostraria o custo de criar e destruir.
+        divisoes = std::max<std::size_t>(1, std::min(divisoes, itens.size()));
+
         std::printf("TAREFAS - varredura real do volume %s\n\n", v.sistemaDeArquivos.c_str());
         std::printf("  arquivos encontrados ..... %zu\n", itens.size());
         std::printf("  com dados em cluster ..... %llu\n",
                     static_cast<unsigned long long>(conferidos));
-        std::printf("  trabalho por tarefa ...... %zu arquivos (em %zu divisoes)\n",
-                    divisoes ? itens.size() / divisoes : itens.size(), divisoes);
+        std::printf("  trabalho por tarefa ...... ate %zu arquivo(s) (em %zu divisoes)\n",
+                    (itens.size() + divisoes - 1) / divisoes, divisoes);
         std::printf(
             "  fase 1 ................... FORK de 1 subtarefa e JOIN concluidos\n"
             "                             (arvore de processos com 2 nos)\n");
@@ -309,7 +313,7 @@ int comandoTarefas(const Argumentos& args) {
 
     // ---- fase 2: o trabalho concorrente ----------------------------------
     if (!comparar) {
-        const auto e = executarVarredura(itens, pilha.topo, setoresPorLeitura, divisoes,
+        const auto e = executarVarredura(itens, volume.dispositivo, setoresPorLeitura, divisoes,
                                          monotarefa, true);
 
         std::printf("\nmodo ....................... %s\n", e.modo.c_str());
@@ -340,10 +344,10 @@ int comandoTarefas(const Argumentos& args) {
     } else {
         // ---- a comparacao do slide 05 -------------------------------------
         std::printf("\nexecutando o MESMO trabalho em modo monotarefa...\n");
-        const auto mono = executarVarredura(itens, pilha.topo, setoresPorLeitura,
+        const auto mono = executarVarredura(itens, volume.dispositivo, setoresPorLeitura,
                                             divisoes, true, false);
         std::printf("executando o MESMO trabalho em modo multitarefa...\n");
-        const auto multi = executarVarredura(itens, pilha.topo, setoresPorLeitura,
+        const auto multi = executarVarredura(itens, volume.dispositivo, setoresPorLeitura,
                                              divisoes, false, false);
 
         std::printf(
@@ -387,6 +391,20 @@ int comandoTarefas(const Argumentos& args) {
             "cada espera de E/S, porque nao ha outra coisa pronta para ocupar o\n"
             "processador; com o pool, a espera de uma tarefa e o processamento de\n"
             "outra, e a fracao de tempo com trabalho em execucao sobe.\n");
+
+        // A ocupacao e o tempo de parede contam historias diferentes, e o
+        // relatorio precisa das duas. Num volume pequeno o trabalho dura
+        // microssegundos e o custo de criar e coordenar threads domina.
+        if (multi.estatisticas.tempoTotalMs >= mono.estatisticas.tempoTotalMs) {
+            std::printf(
+                "\nNeste volume, porem, o tempo de parede NAO caiu: o trabalho inteiro\n"
+                "dura fracoes de milissegundo, e o custo de criar, despachar e\n"
+                "sincronizar as threads e maior que a espera de E/S que elas\n"
+                "sobrepoem. E o overhead que o slide 10 aponta como contrapeso de toda\n"
+                "politica de multiprogramacao. A ocupacao mostra a forma do\n"
+                "resultado; o ganho em tempo aparece num volume grande, como o disco\n"
+                "do computador.\n");
+        }
 
         imprimirTabelaDePcb(multi);
         imprimirTransicoes(multi);

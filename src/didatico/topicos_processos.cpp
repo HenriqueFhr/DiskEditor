@@ -244,7 +244,7 @@ std::vector<Topico> topicosDeProcessos() {
             "exclusao mutua, duas edicoes concorrentes na mesma faixa perdem uma das "
             "duas alteracoes - a conta bancaria do slide, com consequencia fisica no "
             "sistema de arquivos.",
-        .comoObservar = "disco-cli editar demo.img 2048 0 EB --escrita",
+        .comoObservar = "disco-cli editar demo.img 4098 0 4C494E4841 --escrita",
         .estruturasReais = {"Dispositivo::escreverFaixa", "AnotacaoDeEscrita"},
     },
     {

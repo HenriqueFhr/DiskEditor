@@ -167,7 +167,7 @@ std::vector<Topico> topicosDeMemoria() {
             "EstatisticasDeCache::escritasDeVolta (o page out efetivamente realizado). "
             "PoliticaDeEscrita::WriteThrough grava junto; Preguicosa so grava na "
             "substituicao ou em sincronizar().",
-        .comoObservar = "disco-cli editar demo.img 2048 0 EB --escrita --preguicosa",
+        .comoObservar = "disco-cli editar demo.img 4098 0 4C494E4841 --escrita --preguicosa",
         .estruturasReais = {"MolduraDeCache::modificada", "escritasDeVolta"},
     },
     {
@@ -345,7 +345,7 @@ std::vector<Topico> topicosDeMemoria() {
             "escritaPermitida, mais a faixa de LBA e o motivo. Setor de boot, GPT, "
             "FAT, MFT e $Bitmap entram como 1 0; a area de dados de uma imagem de "
             "teste, como 1 1.",
-        .comoObservar = "disco-cli editar demo.img 2048 0 EB --escrita",
+        .comoObservar = "disco-cli editar demo.img 2048 0 00 --escrita --particao=1",
         .estruturasReais = {"FaixaProtegida::leituraPermitida", "escritaPermitida"},
     },
     {

@@ -325,7 +325,7 @@ std::vector<Topico> topicosDeArquivos() {
             "escrita e RELIDA e comparada depois de gravar "
             "(RegistroDeDesfazer::verificar), o que e write-through levado a sua "
             "consequencia: nao basta mandar gravar, e preciso conferir.",
-        .comoObservar = "disco-cli editar demo.img 2048 0 EB --escrita",
+        .comoObservar = "disco-cli editar demo.img 4098 0 4C494E4841 --escrita",
         .estruturasReais = {"ResultadoDeVerificacao", "PoliticaDeEscrita"},
     },
     {
@@ -366,7 +366,7 @@ std::vector<Topico> topicosDeArquivos() {
             "escrita em arquivo persistente (o mecanismo de recuperacao contra crash), e "
             "a FAT32 tem duas copias da propria FAT. Seguranca: o modo somente leitura "
             "por padrao e a recusa de escrita no disco do sistema.",
-        .comoObservar = "disco-cli registro",
+        .comoObservar = "disco-cli registro demo.img --id=1",
         .estruturasReais = {"AnotacaoDeEscrita", "FAT1 e FAT2", "$MFTMirr"},
     },
 
@@ -565,7 +565,7 @@ std::vector<Topico> topicosDeArquivos() {
             "MFT 2, localizavel e mensuravel. E o programa USA a mesma tecnica: o "
             "RegistroDeDesfazer anota data, LBA, bytes antigos e bytes novos em arquivo "
             "persistente ANTES de gravar. O trabalho emprega a tecnica que estuda.",
-        .comoObservar = "disco-cli registro",
+        .comoObservar = "disco-cli registro demo.img --id=1",
         .estruturasReais = {"$LogFile (registro MFT 2)", "i-node 8 do ext4 (journal)",
                             "registro-desfazer.txt"},
     },

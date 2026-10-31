@@ -724,6 +724,9 @@ int main() {
         // quarta, nao ha impasse. O slide e explicito em exigir as quatro.
         CONFERE(dg.exclusaoMutua);
         CONFERE(dg.naoPreempcao);
+        // Mas a POSSE E ESPERA nao: a tarefa 1 detem e nao espera, a tarefa 2
+        // espera e nao detem. Nenhuma tarefa faz as duas coisas ao mesmo tempo.
+        CONFERE(!dg.esperaPorRecurso);
         // Os passos da reducao tem de registrar que o grafo foi todo reduzido.
         CONFERE(!dg.passosDaReducao.empty());
         CONFERE(contem(dg.passosDaReducao.back(), "totalmente reduzido"));
@@ -1111,6 +1114,148 @@ int main() {
             CONFERE((rA.load() == 2 && rB.load() == 1) ||
                     (rA.load() == 1 && rB.load() == 2));
         }
+    }
+
+    PROVA("sem ordem total, a mesma tarefa readquire o recurso sem se bloquear") {
+        // A reaquisicao pela propria tarefa e contada e liberada uma vez por
+        // guarda. `tentarAdquirir` e usada de proposito: se a tarefa se
+        // bloqueasse a si mesma, a resposta seria imediata e negativa, em vez
+        // de pendurar o caso num auto-impasse.
+        GerenciadorDeTravas g(semDetectorDeFundo(false));
+        Guarda primeira = g.adquirir(1, Recurso::Volume, kEx);
+        Guarda segunda = g.tentarAdquirir(1, Recurso::Volume, kEx);
+        CONFERE(primeira.detida());
+        CONFERE(segunda.detida());
+        CONFERE_IGUAL(quantosAlocados(g), std::size_t{2});
+
+        // Soltar uma das guardas nao entrega o recurso a outra tarefa: a
+        // tarefa 1 ainda o detem pela outra.
+        segunda.liberar();
+        CONFERE_IGUAL(quantosAlocados(g), std::size_t{1});
+        CONFERE(!g.tentarAdquirir(2, Recurso::Volume, kEx).detida());
+
+        primeira.liberar();
+        CONFERE_IGUAL(g.grafoDeAlocacao().size(), std::size_t{0});
+        CONFERE(g.tentarAdquirir(2, Recurso::Volume, kEx).detida());
+    }
+
+    PROVA("quem espera sem deter nada e reduzido e fica fora do impasse") {
+        // O impasse classico de duas tarefas, mais uma TERCEIRA que espera o
+        // volume sem deter nada. Ela fica bloqueada, mas nao faz parte do
+        // ciclo: o no dela so tem seta saindo (ninguem espera por ela), e a
+        // reducao do slide a elimina. Uma reducao que so eliminasse nos sem
+        // seta saindo nunca a removeria, e acusaria tres tarefas em impasse.
+        GerenciadorDeTravas g(semDetectorDeFundo(false));
+        CenarioDeImpasse cenario(g);
+        const bool armado = cenario.armar();
+        CONFERE(armado);
+        if (!armado) break;
+
+        std::atomic<int> r3{0};
+        std::thread terceira([&] {
+            try {
+                Guarda espera = g.adquirir(3, Recurso::Volume, kEx);
+                r3.store(1);
+            } catch (const ImpasseDetectado&) {
+                r3.store(2);
+            } catch (const std::exception&) {
+                r3.store(3);
+            }
+        });
+        CONFERE(esperarAte([&] { return quantosPedidos(g) == 3; }));
+
+        const DiagnosticoDeImpasse dg = g.detectar();
+        CONFERE(dg.haImpasse);
+        CONFERE(dg.esperaCircular);
+        CONFERE(dg.esperaPorRecurso);
+        CONFERE_IGUAL(dg.ciclo.size(), std::size_t{4});
+        CONFERE(!std::any_of(dg.ciclo.begin(), dg.ciclo.end(),
+                             [](const ArestaDoGrafo& a) { return a.idDaTarefa == 3; }));
+        std::vector<std::uint64_t> presas = dg.tarefasEmImpasse;
+        std::sort(presas.begin(), presas.end());
+        CONFERE_IGUAL(presas.size(), std::size_t{2});
+        if (presas.size() == 2) {
+            CONFERE_IGUAL(presas[0], std::uint64_t{1});
+            CONFERE_IGUAL(presas[1], std::uint64_t{2});
+        }
+        CONFERE(contem(dg.passosDaReducao.back(), "2 tarefa"));
+        CONFERE(std::any_of(dg.passosDaReducao.begin(), dg.passosDaReducao.end(),
+                            [](const std::string& passo) {
+                                return passo.find("tarefa 3") != std::string::npos &&
+                                       passo.find("setas que saem") != std::string::npos;
+                            }));
+
+        // -- desmontagem: a terceira tarefa nunca e vitima, e quando o ciclo
+        // se desfaz ela tambem consegue o volume.
+        for (int tentativa = 0; tentativa < 20; ++tentativa) {
+            if (esperarAte([&] { return cenario.terminaram() && r3.load() != 0; }, 100)) break;
+            (void)g.corrigirImpasse();
+        }
+        terceira.join();
+        CONFERE(cenario.terminaram());
+        CONFERE_IGUAL(r3.load(), 1);
+    }
+
+    PROVA("a correcao toma a forca os recursos da vitima de menor custo") {
+        // Separa tres armadilhas da correcao.
+        //
+        //   tarefa 1: UM recurso (volume), detido ha mais tempo;
+        //   tarefa 2: DOIS recursos (tabela e indice), recentes.
+        //
+        // O custo e o trabalho investido: cada recurso detido pesa mais do que
+        // qualquer tempo de espera plausivel, entao a vitima tem de ser a 1.
+        // Escolher a de MAIOR custo daria a 2. Medir o custo SO pelo tempo
+        // tambem daria a 2, porque a posse da tarefa 1 e a mais antiga.
+        //
+        // E o volume da tarefa 1 e detido por uma guarda da thread PRINCIPAL,
+        // que nao desenrola quando a vitima recebe a excecao. Se a correcao so
+        // marcasse a vitima sem lhe tomar os recursos, a tarefa 2 ficaria
+        // presa para sempre: e a "liberacao forcada" do slide que a solta.
+        GerenciadorDeTravas g(semDetectorDeFundo(false));
+        Guarda volumeDe1 = g.adquirir(1, Recurso::Volume, kEx);
+        // Esta espera NAO sincroniza nada: ela apenas envelhece a posse da
+        // tarefa 1, para que um custo medido so pelo tempo escolhesse a outra.
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        Guarda tabelaDe2 = g.adquirir(2, Recurso::TabelaDeArquivos, kEx);
+        Guarda indiceDe2 = g.adquirir(2, Recurso::IndiceDeDiretorio, kEx);
+
+        std::atomic<int> r1{0};
+        std::atomic<int> r2{0};
+        const auto pedir = [&](std::uint64_t id, Recurso rec, std::atomic<int>& r) {
+            try {
+                Guarda pedido = g.adquirir(id, rec, kEx);
+                r.store(1);
+            } catch (const ImpasseDetectado&) {
+                r.store(2);
+            } catch (const std::exception&) {
+                r.store(3);
+            }
+        };
+        std::thread fio1([&] { pedir(1, Recurso::TabelaDeArquivos, r1); });
+        std::thread fio2([&] { pedir(2, Recurso::Volume, r2); });
+        CONFERE(esperarAte([&] { return quantosPedidos(g) == 2; }));
+        CONFERE(g.detectar().haImpasse);
+
+        const std::optional<std::uint64_t> vitima = g.corrigirImpasse();
+        CONFERE(vitima.has_value());
+        if (vitima.has_value()) CONFERE_IGUAL(*vitima, std::uint64_t{1});
+        // Logo depois da correcao, a posse da vitima ja nao esta no grafo,
+        // mesmo com a guarda dela ainda viva na thread principal.
+        CONFERE(!temAresta(g.grafoDeAlocacao(), 1, Recurso::Volume, true));
+
+        const bool soltou = esperarAte([&] { return r1.load() != 0 && r2.load() != 0; });
+        CONFERE(soltou);
+        CONFERE_IGUAL(r1.load(), 2);   // a vitima desistiu
+        CONFERE_IGUAL(r2.load(), 1);   // a outra concluiu com o volume tomado
+
+        // -- desmontagem: soltar tudo o que a thread principal detem garante
+        // que as duas threads terminam, mesmo se a correcao tiver falhado.
+        volumeDe1.liberar();
+        tabelaDe2.liberar();
+        indiceDe2.liberar();
+        fio1.join();
+        fio2.join();
+        CONFERE_IGUAL(g.grafoDeAlocacao().size(), std::size_t{0});
     }
 
     PROVA("o impasse volta a ser detectavel depois de corrigido, sem vitima presa") {
