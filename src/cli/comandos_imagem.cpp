@@ -13,7 +13,6 @@
 // discordasse da escrita, um dos dois estaria errado.
 // ---------------------------------------------------------------------------
 #include <cstdio>
-#include <fstream>
 #include <stdexcept>
 #include <string>
 
@@ -44,20 +43,14 @@ int comandoCriarImagem(const Argumentos& args) {
     RelatoDaImagemFat32 relato;
     const auto bytes = gerarImagemFat32(parametros, &relato);
 
-    // A gravacao do ARQUIVO de saida e feita aqui, e nao pela camada 1, porque
-    // o arquivo ainda nao existe: a camada 1 abre alvos existentes. Isto nao
-    // burla a regra 1 da arquitetura - nenhum byte de um alvo esta sendo lido
-    // por fora. Depois de criado, o arquivo e aberto normalmente pela camada 1.
-    std::ofstream arquivo(saida, std::ios::binary | std::ios::trunc);
-    if (!arquivo) {
-        throw std::runtime_error("nao foi possivel criar '" + saida + "'");
-    }
-    arquivo.write(reinterpret_cast<const char*>(bytes.data()),
-                  static_cast<std::streamsize>(bytes.size()));
-    if (!arquivo) {
-        throw std::runtime_error("falha ao gravar '" + saida + "'");
-    }
-    arquivo.close();
+    // A criacao do arquivo passa pela CAMADA 1, como tudo o mais: `criarImagem`
+    // cria o alvo com o tamanho final e o devolve ja aberto para escrita. Antes
+    // isto era um fluxo de arquivo aberto aqui mesmo, e era a unica excecao a
+    // regra de que so a camada 1 toca o hospedeiro. Nao ha mais excecao.
+    auto destino = criarImagem(saida, bytes.size(), parametros.bytesPorSetor,
+                               args.temOpcao("sobrescrever"));
+    destino->escreverSetores(0, bytes.size() / parametros.bytesPorSetor, bytes);
+    destino->sincronizar();
 
     std::printf("imagem criada: %s  (%s)\n\n", saida.c_str(),
                 tamanhoLegivel(bytes.size()).c_str());

@@ -152,6 +152,22 @@ using DispositivoPtr = std::shared_ptr<Dispositivo>;
                                          bool permitirEscrita = false,
                                          std::size_t bytesPorSetor = 512);
 
+/// Cria um arquivo de imagem NOVO, do tamanho pedido, e o devolve aberto para
+/// leitura e escrita.
+///
+/// Existe para que a criacao de um alvo tambem passe pela camada 1. Sem ela, a
+/// unica forma de criar uma imagem seria abrir um fluxo de arquivo numa camada
+/// de cima - a unica excecao que havia a regra de que so a camada 1 toca o
+/// hospedeiro. Com ela, a regra nao tem excecao.
+///
+/// Recusa sobrescrever um arquivo existente a menos que `sobrescrever` seja
+/// verdadeiro: apagar a imagem de outra pessoa por um erro de digitacao nao e
+/// um risco que valha correr.
+[[nodiscard]] DispositivoPtr criarImagem(const std::string& caminho,
+                                         std::uint64_t tamanhoEmBytes,
+                                         std::size_t bytesPorSetor = 512,
+                                         bool sobrescrever = false);
+
 /// Disco fisico do sistema. No Windows, CreateFileW sobre \\.\PhysicalDriveN
 /// ou \\.\X:, com a geometria obtida por DeviceIoControl. Exige execucao como
 /// administrador: e um caso concreto de instrucao privilegiada e da fronteira

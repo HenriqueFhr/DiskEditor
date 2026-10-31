@@ -57,7 +57,7 @@ PoliticaDeEscalonamento escalonamentoPorNome(const std::string& nome) {
         return PoliticaDeEscalonamento::MultiplasFilasRealimentadas;
     if (nome == "sstf")  return PoliticaDeEscalonamento::Sstf;
     if (nome == "scan")  return PoliticaDeEscalonamento::Scan;
-    if (nome == "cscan") return PoliticaDeEscalonamento::CScan;
+    if (nome == "cscan" || nome == "c-scan") return PoliticaDeEscalonamento::CScan;
     throw ErroDeDispositivo("politica de escalonamento desconhecida: '" + nome + "'");
 }
 

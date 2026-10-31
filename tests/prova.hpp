@@ -18,11 +18,42 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <exception>
 #include <type_traits>
 #include <string>
 
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#else
+#  include <unistd.h>
+#endif
+
 namespace prova {
+
+/// Caminho de um arquivo temporario EXCLUSIVO deste processo.
+///
+/// O identificador do processo entra no nome de proposito. Sem ele, dois
+/// executaveis de teste rodando ao mesmo tempo - `ctest -j`, duas sessoes na
+/// mesma maquina, ou uma varredura disparada enquanto outra ainda termina -
+/// abrem o MESMO arquivo e um corrompe o alvo do outro. A falha resultante
+/// aparece como um teste que passa sozinho e falha em conjunto, que e das mais
+/// caras de diagnosticar.
+inline std::string caminhoTemporario(const std::string& nome) {
+    const auto pid = static_cast<unsigned long>(
+#if defined(_WIN32)
+        ::GetCurrentProcessId()
+#else
+        ::getpid()
+#endif
+    );
+    return (std::filesystem::temp_directory_path() /
+            (std::to_string(pid) + "-" + nome))
+        .string();
+}
 
 inline int& contagemDeCasos() { static int n = 0; return n; }
 inline int& contagemDeFalhas() { static int n = 0; return n; }

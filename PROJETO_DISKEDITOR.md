@@ -3,7 +3,7 @@
 **Trabalho Final — Sistemas Operacionais (CMP.185.0.1) — 2026/2**
 Universidade Regional de Blumenau — FURB
 Prof. Danton Cavalcanti Franco Junior
-Versão de 29/10/2026
+Versão de 31/10/2026 (revisão da versão de 29/10, conferida contra o código)
 
 ---
 
@@ -32,7 +32,7 @@ núcleo faz internamente, mais a infraestrutura de sistema operacional (cache,
 escalonamento, concorrência) que sustenta esse trabalho. Ferramentas
 profissionais do mesmo gênero, na parte de inspeção de disco: WinHex, HxD,
 DMDE; na parte de interface, o ImHex é a referência direta de arquitetura
-(seção 9.1).
+(seção 7.1).
 
 ---
 
@@ -99,20 +99,31 @@ dispositivo; todo o resto é interpretação feita pelo próprio programa.
 
 O levantamento completo, tópico por tópico (cerca de 190 tópicos nos 17
 conjuntos de slides da disciplina), está em `docs/ementa/topicos-01-10.md` e
-`docs/ementa/topicos-11-17.md`. Resumo por unidade:
+`docs/ementa/topicos-11-17.md`. Desse levantamento saiu a base do modo
+didático: **107 tópicos em 17 unidades** (99 dos slides e 8 de extensão
+declarada), cada um ligado à estrutura de disco e à medida que o programa
+produz. A tabela completa sai de `disco-cli didatico --ementa`. Resumo por
+unidade:
 
 | Unidade | Conteúdo | Onde aparece no projeto |
 |---|---|---|
-| 1 | Estrutura do SO, máquina de níveis | A pilha de decoradores da camada de dispositivo (seção 9.2) |
+| 1 | Estrutura do SO, máquina de níveis | A pilha de decoradores da camada de dispositivo (seção 7) |
 | 2 | Boot, hierarquia de memória | MBR decodificado; cache de setores |
 | 3 | Memória principal e secundária | Endereço lógico (cluster) × físico (LBA); cache de setores |
 | 4, 5, 6 | Processos, concorrência, escalonamento | Gerenciador de tarefas (PCB, estados), escalonador de E/S, produtor/consumidor |
 | 8, 9 | Exclusão mútua, deadlock, banqueiro | Gerenciador de travas, grafo de alocação, algoritmo do banqueiro |
-| 10 | Escalonamento de CPU e de disco | Escalonador de E/S: FIFO, SJF, circular, prioridades, múltiplas filas, SSTF, SCAN, C-SCAN |
+| 10 | Escalonamento de CPU e de disco | Escalonador de E/S: FIFO, SJF, circular, prioridades, múltiplas filas (com e sem realimentação), SSTF, SCAN, C-SCAN |
 | 11, 12, 13 | Gerência de memória, memória virtual, substituição de página | Cache de setores com molduras, bits de validade/modificação/referência, políticas de substituição |
 | 14, 15, 16 | Gerência de arquivos | Núcleo do trabalho: FAT32, NTFS, diretórios, alocação, espaço livre |
 | 5 (ext.) | Gerência de dispositivos | Acesso bruto ao dispositivo de bloco, alinhamento de setor |
-| 17 | Sistemas embarcados | Etapa opcional: partição EFI deste PC; cartão SD de Raspberry Pi |
+| 17 | Sistemas embarcados | Alinhamento de partição em 1 MiB (`particoes`); a partição EFI deste PC ainda não foi lida (seção 4). O cartão SD de Raspberry Pi **não** existe no projeto: exigiria um leitor de ext4 |
+
+Ficaram fora da base didática, por não terem contrapartida observável num
+programa em modo usuário que lê setores: hardware e histórico (UCP,
+barramento, pipelining, fases e tipos de sistema), interrupções e DMA,
+troca de mensagens, jantar dos filósofos, escalonamento de tempo real e de
+multiprocessadores, overlay e partições estáticas/dinâmicas de memória,
+senhas e ACL do NTFS, HPFS, RTOS e Linux embarcado.
 
 A tabela detalhada, com o nome exato da classe ou função que implementa cada
 tópico, está em `docs/ARQUITETURA.md`, seção 7.
@@ -121,8 +132,8 @@ tópico, está em `docs/ARQUITETURA.md`, seção 7.
 
 ## 4. O disco real deste PC
 
-Levantado hoje (29/10/2026) com `disco-cli discos`, já funcionando sobre o
-disco físico, sem privilégio de administrador:
+Levantado com `disco-cli discos` (29/10/2026, conferido de novo em
+31/10/2026), sem privilégio de administrador:
 
 | Item | Valor |
 |---|---|
@@ -132,8 +143,12 @@ disco físico, sem privilégio de administrador:
 | Setor lógico / físico | 512 / 4096 bytes |
 | Identificação | disco do sistema |
 
-Particionamento e sistemas de arquivos, levantados anteriormente com
-`Get-Disk`/`Get-Partition`/`Get-Volume` (somente leitura):
+Particionamento e sistemas de arquivos, levantados com
+`Get-Disk`/`Get-Partition`/`Get-Volume` (somente leitura) — **não** pelo
+próprio programa. O leitor de GPT existe e passa nos seus 22 casos de teste,
+mas a GPT deste disco nunca foi lida por ele: isso exige uma janela de
+administrador, que não esteve disponível nas sessões de desenvolvimento
+(roteiro em `docs/RETOMAR.md`, seção 5):
 
 | Item | Valor |
 |---|---|
@@ -148,12 +163,17 @@ Particionamento e sistemas de arquivos, levantados anteriormente com
 
 **Consequências para o projeto:**
 
-- O PC usa **GPT**, não MBR. O leitor de GPT é obrigatório.
-- O `C:` é **NTFS**. Sem suporte a NTFS, não dá para navegar nos caminhos do PC.
-- A partição EFI é **FAT32**. É o primeiro alvo real de teste de navegação.
+- O PC usa **GPT**, não MBR. Por isso o leitor de GPT foi feito (pronto).
+- O `C:` é **NTFS**. Por isso o leitor de NTFS foi feito (pronto, testado
+  sobre imagens NTFS geradas pelo próprio projeto; ainda não sobre o `C:`).
+- A partição EFI é **FAT32**. Continua sendo o primeiro alvo real de
+  navegação, pendente da execução como administrador.
 - **Ler setores do disco físico exige administrador.** Sem elevação,
   `CreateFileW` sobre `\\.\PhysicalDrive0` devolve `ERROR_ACCESS_DENIED`
-  (erro 5) — verificado neste computador. Isso entra no relatório como caso
+  (erro 5) — verificado neste computador, mais recentemente em 31/10:
+  `disco-cli hex \\.\PhysicalDrive0 0 -n 1` termina com código 2 e a
+  mensagem "Access is denied. (erro 5)", seguida da explicação de que o
+  acesso bruto ao disco é operação privilegiada. Isso entra no relatório como caso
   concreto de instrução privilegiada e da fronteira modo usuário/núcleo
   (unidades 1 e 6): perguntar "que discos existem" não é privilegiado; **ler**
   os setores é.
@@ -162,97 +182,149 @@ Particionamento e sistemas de arquivos, levantados anteriormente com
 
 ## 5. Requisitos
 
+Cada item diz **Pronto** (implementado e exercitado), **Parcial** (o que
+existe e o que falta) ou **Não feito**. "Exercitado" significa executado de
+fato sobre um alvo, não apenas compilado; os detalhes estão na seção 9.
+
 ### 5.1 Mapear o disco inteiro
-- Listar os discos físicos do computador. **Pronto** (`disco-cli discos`).
-- Ler a tabela de partições (GPT e MBR) e mostrar cada partição: início,
-  tamanho, tipo, nome e sistema de arquivos. Em desenvolvimento.
-- Mostrar o **mapa de ocupação**: clusters livres e usados de cada volume, e a
-  posição das estruturas internas (MFT, FAT, diretório raiz). Planejado.
+- Listar os discos físicos do computador. **Pronto** (`disco-cli discos`),
+  sem privilégio de administrador.
+- Ler a tabela de partições (MBR e GPT, com conferência de CRC32 e da cópia
+  de segurança da GPT) e mostrar cada partição: início, tamanho, tipo, nome e
+  sistema de arquivos, este reconhecido pelo conteúdo do setor de boot.
+  **Pronto** (`disco-cli particoes`), com 15 casos de teste do MBR e 22 da
+  GPT. Exercitado sobre imagem MBR; a GPT do disco real ainda não foi lida
+  (exige administrador, seção 4).
+- Mostrar o **mapa de ocupação**: clusters livres e usados e a fragmentação
+  do espaço livre. **Parcial**: pronto por volume (`disco-cli mapa <alvo>
+  --particao=N`), com a posição das estruturas internas em `metadados` e
+  `volume`. Não há um mapa único do disco inteiro somando todas as
+  partições; `particoes` mostra a ocupação do meio por partição e as lacunas
+  entre elas.
 
 ### 5.2 Navegar por caminhos
-- Listar diretórios e resolver caminhos completos (`C:\Windows\notepad.exe`)
-  lendo o disco cru, sem usar a API de arquivos do Windows. Planejado.
+- Listar diretórios e resolver caminhos completos lendo o disco cru, sem a
+  API de arquivos do Windows. **Pronto** para FAT32 (nomes longos VFAT,
+  entradas apagadas com `--apagados`, resolução passo a passo com
+  `--mostrar-passos`) e para NTFS (índices `$I30`, registros MFT com
+  *fixup*). Exercitado sobre imagens; o `C:` real não foi navegado.
 - Mostrar os metadados de cada entrada: tamanho, datas, atributos, número do
-  registro MFT ou da entrada de diretório. Planejado.
+  registro MFT ou da entrada de diretório. **Pronto** (`ls`, `volume`,
+  `metadados`).
 
 ### 5.3 Clusters
-- Para qualquer arquivo, mostrar a **lista de clusters** em ordem, os LBAs
-  correspondentes e se o arquivo está fragmentado. Planejado.
-- O caminho inverso: dado um cluster ou setor, dizer **a qual arquivo ele
-  pertence**. Planejado.
+- Para qualquer arquivo, a **lista de clusters** em ordem, os LBAs
+  correspondentes e se o arquivo está fragmentado, com o slack do último
+  cluster. **Pronto** (`clusters`, `alocacao`, `slack`).
+- O caminho inverso: dado um cluster, dizer **a qual arquivo ele pertence**.
+  **Pronto** (`dono`).
 
 ### 5.4 Hexadecimal
-- Hexdump de qualquer faixa de setores. **Pronto** (`disco-cli hex`), sobre
-  arquivo de imagem e sobre disco físico.
-- Hexdump de cluster ou arquivo inteiro, com destaque de estruturas conhecidas
-  e busca por sequência de bytes. Planejado.
+- Hexdump de qualquer faixa de setores. **Pronto** (`hex`). Exercitado sobre
+  imagem; sobre o disco físico, só a recusa sem elevação foi exercitada.
+- Hexdump de um arquivo inteiro, seguindo a alocação. **Pronto**
+  (`cat --hex`). Editor hexadecimal na interface gráfica: **Pronto**.
+- Destaque de estruturas conhecidas no hexdump e busca por sequência de
+  bytes. **Não feito.**
 
 ### 5.5 Edição
-- Editar bytes de um setor em hexadecimal.
-- Alterar o conteúdo de um arquivo diretamente nos seus clusters.
-- Alterar campos de estruturas: atributos, datas, nome na entrada de diretório.
-- Toda escrita passa pelas regras de segurança da seção 8.
-
-Nenhum item desta subseção está implementado ainda; a infraestrutura de
-segurança (registro de desfazer, faixas protegidas) está em desenvolvimento
-junto com a camada de dispositivo.
+- Editar bytes de um setor em hexadecimal. **Pronto**: `editar`, com
+  confirmação, hexdump de antes e depois e registro de desfazer; `desfazer`
+  e `registro`; e o editor hexadecimal da interface gráfica, que grava pela
+  mesma pilha. Exercitado sobre imagem gerada pelo próprio programa.
+- Alterar o conteúdo de um arquivo diretamente nos seus clusters. **Não
+  feito** como operação própria. Hoje é possível localizar o LBA com
+  `clusters` e editar o setor com `editar`, mas não há comando que receba um
+  caminho e um novo conteúdo.
+- Alterar campos de estruturas (atributos, datas, nome na entrada de
+  diretório). **Não feito.** A interface `SistemaDeArquivos` é só de
+  leitura.
+- Toda escrita passa pelas regras de segurança da seção 8. **Pronto**: as
+  regras ficam na camada de dispositivo, e nem a linha de comando nem a
+  interface gráfica têm caminho próprio até o disco.
+- Escrita em pendrive ou VHD. **Não exercitada.** Toda escrita verificada até
+  agora foi sobre arquivo `.img`.
 
 ### 5.6 Cobertura da ementa em código executável
-- Cache de setores com políticas de substituição (Random, FIFO, LRU, NRU,
-  LFU, segunda chance) e estatísticas de falta de página.
-- Escalonador de requisições de E/S: FIFO, SJF, circular, prioridades,
-  múltiplas filas, SSTF, SCAN, C-SCAN — medindo turnaround, espera e
-  deslocamento do cabeçote.
-- Gerenciador de tarefas com PCB, estados e transições nomeadas como nos
-  slides (dispatch, timerunout, wakeup).
-- Produtor/consumidor com semáforos contadores, sobre uma fila limitada real.
-- Detecção e prevenção de deadlock: grafo de alocação, redução de grafo,
-  as quatro condições de Coffman, prevenção por ordem total.
-- Algoritmo do banqueiro sobre as quotas do próprio programa (molduras de
-  cache, buffers, descritores de arquivo).
-- Modo didático: o conceito do slide ao lado do número medido pelo programa.
+Todos os itens abaixo estão **prontos e testados**. Entre parênteses, o
+número de casos de teste automatizados do módulo:
 
-Todos os itens desta subseção estão em desenvolvimento.
+- Cache de setores com as políticas de substituição aleatória, FIFO, LRU,
+  NRU, LFU e segunda chance, e estatísticas de falta de página (14 casos).
+- Escalonador de requisições de E/S: FCFS, SJF, circular, prioridades,
+  múltiplas filas com e sem realimentação, SSTF, SCAN e C-SCAN, medindo
+  turnaround, espera e deslocamento do cabeçote (12 casos).
+- Registro de desfazer com faixas protegidas e verificação depois de gravar
+  (30 casos).
+- Gerenciador de tarefas com PCB, estados e transições nomeadas como nos
+  slides (*dispatch*, *timerunout*, *wakeup*); produtor/consumidor com
+  semáforos contadores sobre uma fila limitada real (18 casos).
+- Detecção e prevenção de impasse: grafo de alocação, redução de grafo, as
+  quatro condições de Coffman, prevenção por ordem total (33 casos).
+- Algoritmo do banqueiro sobre as quotas do próprio programa (17 casos).
+- Modo didático: o conceito do slide ao lado do número medido, em 107
+  tópicos (comando `didatico` e opção `--didatico` nos comandos de medida),
+  com os comandos de experimento `bench`, `tarefas`, `travas` e `banqueiro`.
+
+Observação: a ajuda de `disco-cli` lista em `--escalonador` só sete nomes
+(`fcfs | sjf | circular | prioridade | sstf | scan | c-scan`). As duas
+políticas de múltiplas filas existem no código (`multifilas` e a variante
+realimentada), mas não aparecem nessa linha.
 
 ---
 
-## 6. O que já existe hoje (29/10/2026)
+## 6. O que já existe hoje (31/10/2026)
+
+O projeto tem cerca de 29 mil linhas de C++ (fontes e cabeçalhos, sem o
+ImGui), **240 casos de teste passando** em 11 executáveis e **dois
+executáveis funcionando**: `disco-cli.exe`, com 23 comandos, e
+`diskeditor.exe`, a interface gráfica.
 
 | Item | Situação |
 |---|---|
 | Infraestrutura de build: CMake + Ninja, toolchain GCC 14 portátil, ligação estática, `compilar.ps1` | **Pronto** |
 | Dear ImGui 1.92.9b (branch docking) vendorizado, backends Win32 + OpenGL3 | **Pronto** |
-| Camada 0 — interpretação de campos crus: endianness little-endian, CRC32, GUID da UEFI, UTF-16, datas | **Pronto**, com 8 casos de teste passando, incluindo o GUID real da partição EFI System e o vetor de referência do CRC32 |
-| Enumeração de discos físicos do computador, sem privilégio de administrador | **Pronto** (`disco-cli discos`) |
-| Consulta de geometria de um disco ou imagem | **Pronto** (`disco-cli info`) |
-| Hexdump de setores, sobre imagem e sobre disco físico | **Pronto** (`disco-cli hex`) |
-| Cache de setores, escalonador de E/S, registro de desfazer | **Em desenvolvimento** |
-| MBR e GPT | **Em desenvolvimento** |
-| FAT32 | **Em desenvolvimento** (reescrita em C++; a lógica do protótipo em Python serve de referência validada) |
-| NTFS | **Em desenvolvimento** |
-| Concorrência: gerenciador de tarefas, gerenciador de travas, banqueiro | **Em desenvolvimento** |
-| Interface gráfica (painéis) e modo didático | **Planejado** |
-| Edição de setor/arquivo (escrita) | **Planejado** |
+| Camada 0: bytes crus (endianness, CRC32, GUID da UEFI, UTF-16, datas) | **Pronto**, 8 casos de teste |
+| Camada 0: gerenciador de tarefas, semáforos, fila limitada | **Pronto**, 18 casos |
+| Camada 0: gerenciador de travas, Coffman, redução de grafo | **Pronto**, 33 casos |
+| Camada 0: banqueiro | **Pronto**, 17 casos |
+| Camada 1: imagem, disco físico do Windows, recorte de volume | **Pronto**; no disco físico só a recusa sem elevação foi exercitada |
+| Camada 1: cache de setores | **Pronto**, 14 casos |
+| Camada 1: escalonador de E/S | **Pronto**, 12 casos |
+| Camada 1: registro de desfazer e faixas protegidas | **Pronto**, 30 casos |
+| Camada 2: MBR | **Pronto**, 15 casos |
+| Camada 2: GPT | **Pronto**, 22 casos; a GPT do disco real não foi lida |
+| Camada 3: FAT32, com nomes longos, entradas apagadas, espaço livre e fábrica de imagem | **Pronto**, 27 casos |
+| Camada 3: NTFS, com MFT e *fixup*, atributos, *data runs*, índices `$I30` e fábrica de imagem para teste | **Pronto** para leitura, 44 casos. Arquivos comprimidos são reconhecidos e a leitura deles é recusada (LZNT1 não implementado); arquivos esparsos são lidos com os buracos como zeros |
+| Comando `criar-imagem`: imagem FAT32 válida, byte a byte, sem ferramenta externa | **Pronto** (a fábrica NTFS só é usada pelos testes) |
+| Linha de comando, 23 comandos | **Pronto** |
+| Interface gráfica: painéis de dispositivo, partições, navegação, clusters, mapa, hexadecimal, cache, escalonador, tarefas, travas, desfazer e ajuda | **Pronto**, aberta e conferida na tela |
+| Modo didático: 107 tópicos, `bench`, `tarefas`, `travas`, `banqueiro` | **Pronto** |
+| Edição de setor com confirmação, registro de desfazer e verificação | **Pronto**, exercitada sobre `.img` |
+| Edição de arquivo pelo caminho e de campos de estrutura | **Não feito** |
+| Busca por sequência de bytes | **Não feito** |
+| exFAT, ext4, descompressão LZNT1 | **Não feito** |
 
-Estes itens estão sendo desenvolvidos em paralelo, por módulo (seção 4 de
-`docs/ARQUITETURA.md`), já que um módulo não precisa dos demais para compilar
-e ter seus próprios testes executados.
+O desenvolvimento foi feito em paralelo por módulo (seção 4 de
+`docs/ARQUITETURA.md`): cada módulo compilou e rodou os próprios testes antes
+de os executáveis linkarem.
 
 ---
 
 ## 7. Arquitetura em camadas
 
 ```
-  Camada 4  APRESENTAÇÃO       src/ui/ (painéis ImGui, dockáveis) · src/cli/ (comandos)
+  Camada 4  APRESENTAÇÃO       src/ui/ (painéis ImGui, dockáveis) · src/cli/ (23 comandos)
+                               · src/didatico/ (base de 107 tópicos)        (pronto)
   Camada 3  SISTEMA DE ARQ.    interface SistemaDeArquivos
-                               ├─ VolumeFAT32   (em desenvolvimento)
-                               └─ VolumeNTFS    (em desenvolvimento)
-  Camada 2  PARTICIONAMENTO    MBR · GPT (em desenvolvimento)
-  Camada 1  DISPOSITIVO        DispositivoImagem (.img) · DiscoFisicoWindows (pronto)
+                               ├─ VolumeFAT32   (pronto)
+                               └─ VolumeNTFS    (pronto para leitura)
+  Camada 2  PARTICIONAMENTO    MBR · GPT (pronto)
+  Camada 1  DISPOSITIVO        DispositivoImagem (.img) · DiscoFisicoWindows
                                + cache de setores + escalonador de E/S
-                               + registro de desfazer (em desenvolvimento)
-  Camada 0  NÚCLEO DE APOIO    bytes crus (pronto) · gerenciador de tarefas ·
-                               gerenciador de travas · banqueiro (em desenvolvimento)
+                               + registro de desfazer (pronto)
+  Camada 0  NÚCLEO DE APOIO    bytes crus · gerenciador de tarefas ·
+                               gerenciador de travas · banqueiro (pronto)
 ```
 
 A regra de ouro: **só a camada 1 fala com o sistema operacional hospedeiro**
@@ -295,20 +367,30 @@ eventos, conquistas e localização — características que fazem o ImHex ter
 centenas de milhares de linhas e que não acrescentariam nada ao que a
 disciplina avalia.
 
-### 7.2 Comandos planejados (exemplos)
+### 7.2 Comandos (exemplos com a sintaxe real)
+
+A forma é `disco-cli <comando> <alvo> [argumentos] [opções]`; a partição é
+escolhida com `--particao=N`. Os exemplos sobre a imagem funcionam hoje; os
+exemplos sobre `\\.\PhysicalDrive0` estão implementados, mas só rodam como
+administrador e ainda não foram executados assim (seção 9.2).
 
 ```bash
-disco-cli discos                                    # já funciona
-disco-cli info \\.\PhysicalDrive0                   # já funciona
-disco-cli hex \\.\PhysicalDrive0 0 -n 1              # já funciona
-disco-cli \\.\PhysicalDrive0 particoes               # GPT/MBR do disco inteiro
-disco-cli \\.\PhysicalDrive0 mapa                    # ocupação de todas as partições
-disco-cli \\.\PhysicalDrive0 -p 3 ls "\Users"        # navega no NTFS do C:
-disco-cli \\.\PhysicalDrive0 -p 3 clusters "\Windows\notepad.exe"
-disco-cli \\.\PhysicalDrive0 -p 3 dono 123456        # de quem é o cluster 123456?
-disco-cli teste.vhd --escrita editar 4096            # edição hex de um setor
-disco-cli teste.vhd --escrita -p 1 escrever "\nota.txt" novo.txt
+disco-cli discos                                       # sem elevação
+disco-cli criar-imagem demo.img --tamanho=64           # alvo seguro de teste
+disco-cli particoes demo.img
+disco-cli ls demo.img --particao=1 --apagados
+disco-cli clusters demo.img "\RELATORI.TXT" --particao=1
+disco-cli dono demo.img 49 --particao=1                # de quem é o cluster 49?
+disco-cli cat demo.img "\LEIAME.TXT" --hex --particao=1
+disco-cli editar demo.img 4098 0 4C494E4841 --escrita  # edição hex, com desfazer
+disco-cli desfazer demo.img --tudo --escrita
+disco-cli bench demo.img --particao=1 --substituicao=todas
+disco-cli particoes \\.\PhysicalDrive0 --detalhe       # exige administrador
+disco-cli ls \\.\PhysicalDrive0 --particao=3           # NTFS do C:, exige administrador
 ```
+
+A escrita de arquivo pelo caminho (`escrever "\nota.txt" novo.txt`), prevista
+na versão de 29/10, não foi implementada.
 
 ---
 
@@ -326,6 +408,8 @@ interface:
    - **pendrives** usados só para teste;
    - **discos virtuais (VHD/VHDX)** criados no Windows;
    - **arquivos de imagem** (`.img`).
+
+   Até 31/10/2026, só o terceiro alvo foi exercitado (seção 9).
 3. **Faixas vitais protegidas.** Cada sistema de arquivos declara onde estão
    a tabela de partições, a FAT, a MFT, o `$Bitmap` e o setor de boot; a
    camada de dispositivo recusa escrita nessas faixas, mesmo que solicitada.
@@ -343,26 +427,139 @@ O detalhamento normativo dessas regras está em `docs/ARQUITETURA.md`, seção 6
 
 ---
 
+## 9. O que foi verificado na prática
+
+Compilar e passar nos testes não basta para dizer que uma ferramenta de disco
+funciona. Esta seção registra o que foi **executado de fato**, sobre qual
+alvo, e qual foi o resultado. A seção 9.2 lista com a mesma franqueza o que
+não foi executado.
+
+### 9.1 Verificado
+
+**Testes automatizados (31/10/2026).** Os 11 executáveis de teste em `build/`
+terminam todos com OK, 240 casos ao todo: bytes 8, cache 14, escalonador 12,
+MBR 15, GPT 22, desfazer 30, FAT32 27, NTFS 44, tarefas 18, travas 33,
+banqueiro 17.
+
+**A imagem gerada pela própria fábrica é lida pelo próprio leitor.**
+`criar-imagem` monta uma imagem FAT32 de 64 MiB byte a byte, sem `format`,
+`mkfs` ou `dd`. A mesma imagem, lida pelas camadas 1 a 4:
+
+- `particoes`: MBR, uma partição FAT32 no LBA 2048 com 129.024 setores,
+  reconhecida pelo conteúdo do setor de boot, e a lacuna de 1 MiB antes dela
+  relatada como fragmentação externa do meio;
+- `ls --apagados`: as entradas da raiz, com o nome longo de 38 caracteres
+  ("Relatorio de Sistemas Operacionais.txt") remontado das entradas `0x0F` e
+  o arquivo apagado aparecendo como `?EGREDO.TXT` (o primeiro caractere é
+  destruído pela marca `0xE5`);
+- `clusters` do arquivo fragmentado: 12 faixas de um cluster cada, cada
+  salto marcado como descontinuidade, e 24 bytes de slack no último cluster;
+- `livres`: o mesmo espaço livre nas três representações dos slides (bitmap,
+  lista encadeada, tabela de segmentos), e a constatação de que há 61,99 MiB
+  livres mas o maior arquivo contíguo que cabe tem 61,98 MiB;
+- o FSInfo conferido contra a varredura da FAT, e os dois batem.
+
+Os dois caminhos, escrever a estrutura e lê-la, conferem um ao outro: um erro
+de interpretação apareceria como divergência entre eles. Para o NTFS, o
+mesmo papel é cumprido pela fábrica de imagem NTFS usada nos 44 casos de
+teste.
+
+**O ciclo de escrita e desfazer devolve a imagem idêntica.** Sobre a imagem
+de demonstração, com `--particao=1`:
+
+1. `editar` sem `--escrita` é recusado (código de saída 2);
+2. `editar` no LBA 2048, setor de boot do volume, é recusado **antes** de
+   pedir confirmação, porque a faixa é vital (código 3);
+3. uma edição confirmada mostra antes e depois apenas das linhas alteradas e
+   relê o setor do meio, abaixo do cache;
+4. uma segunda edição no mesmo setor faz `registro` marcar a primeira como
+   divergente, e `desfazer --id=1` é recusado enquanto a segunda estiver
+   pendente;
+5. `desfazer --tudo` desfaz da mais recente para a mais antiga e confere
+   1.536 bytes no meio, com 0 divergentes.
+
+SHA-256 da imagem inteira: `8316AF1D…E853` antes, `464E1C91…7B86` depois
+das edições, `8316AF1D…E853` depois do desfazer — idêntico ao original.
+
+**O impasse provocado mostra as quatro condições de Coffman, de forma
+estável.** `disco-cli travas` provoca um impasse real entre threads, monta o
+grafo de alocação, aplica a redução de grafo e confere as quatro condições
+(exclusão mútua, posse e espera, não preempção, espera circular). Em três
+execuções seguidas o resultado foi o mesmo: as quatro presentes e impasse
+detectado. Uma execução anterior, feita com a biblioteca compilada enquanto
+`src/nucleo/gerenciador_travas.cpp` estava sendo editado por outro módulo,
+mostrou "posse e espera: não" junto com "há impasse: sim"; depois de
+recompilar com a versão corrente, a contradição não se repetiu. O teste de
+uma execução só não teria revelado essa diferença.
+
+**A janela foi aberta e conferida na tela.** `diskeditor.exe` foi executado,
+fotografado e corrigido oito vezes até o arranjo de painéis ficar utilizável.
+Verificado na tela: alvo aberto pela linha de comando, partição detectada,
+setor 0 mostrando o MBR da própria fábrica ("DiskEditor FURB - imagem de
+teste - nao bootavel"), análise de alinhamento de 1 MiB, lacunas e métricas
+em abas, com 23 threads, memória estável e sem travar. A decisão de
+reduzir o arranjo padrão de três para duas colunas, e o motivo, estão no
+histórico do repositório (commit `e2d8645`).
+
+**A fronteira de privilégio foi observada no disco real.** Sem elevação,
+`discos` lista o SSD do sistema (238,47 GiB, setor 512/4096, marcado como
+disco do sistema e somente leitura), e `hex \\.\PhysicalDrive0 0 -n 1`
+termina com código 2 e "Access is denied. (erro 5)".
+
+### 9.2 Não verificado, ou não feito
+
+- **Escrita em disco físico real** (pendrive descartável ou VHD): não
+  exercitada. Toda escrita verificada foi sobre arquivo `.img`.
+- **Leitura do disco real deste PC**: a GPT, a partição EFI e o NTFS do `C:`
+  não foram lidos pelo programa, porque exigem execução como administrador.
+  O código existe e passa nos testes sobre imagens; o roteiro de verificação
+  está em `docs/RETOMAR.md`, seção 5.
+- **ext4 e o cartão SD de Raspberry Pi**: não existem no projeto. A unidade
+  17 é coberta pelo alinhamento de partição e pela leitura de FAT32, não por
+  um rootfs Linux.
+- **Compressão NTFS**: atributos comprimidos (LZNT1) são reconhecidos e
+  relatados, e a leitura deles é recusada em vez de devolver bytes errados. A
+  descompressão não foi implementada.
+- **Edição pelo sistema de arquivos**: alterar um arquivo pelo caminho, ou
+  campos de entrada de diretório, não foi implementado; só a edição de setor.
+- **Busca por sequência de bytes**: não implementada.
+- **Medidas de tempo em imagem pequena**: em `tarefas --comparar` sobre a
+  imagem de 64 MiB o trabalho dura microssegundos e a ocupação varia muito
+  entre execuções; numa delas o modo multitarefa foi mais lento que o
+  monotarefa. O comando avisa quando isso ocorre. O contraste de ocupação do
+  slide (30% × 90%) aparece com clareza no teste de tarefas (25,6% × 84,1%
+  na execução de 31/10), não na imagem de demonstração. Os tempos de `bench`
+  para o escalonador vêm do modelo de custo do simulador, não de cronômetro,
+  e a saída do comando diz isso.
+
+---
+
 ## 10. Cronograma até o fim do semestre
 
-Datas estimadas a partir de hoje (29/10/2026); ajustar ao calendário oficial
-da disciplina. Diferente da versão anterior deste documento, este cronograma
-inclui explicitamente concorrência, escalonamento e sincronização — que não
-eram parte do trabalho até a mudança de tecnologia e passaram a ser.
+A versão de 29/10 deste documento previa quatro etapas, de 12/11 até a
+entrega final. As etapas 1 e 2 e a maior parte das etapas 3 e 4 foram
+concluídas entre 29/10 e 31/10/2026, adiantadas em relação ao previsto. O que
+resta é verificação sobre alvos reais e o fechamento acadêmico.
 
-Partida: infraestrutura de build, Dear ImGui vendorizado, camada 0 de bytes
-crus (testada) e acesso ao disco físico do Windows (leitura, com
-administrador) já estão prontos hoje.
-
-| Etapa | Período | Entregas |
+| Etapa | Previsto | Situação em 31/10/2026 |
 |---|---|---|
-| **1. Dispositivo e partições** | até 12/11 | Cache de setores com as políticas de substituição e estatísticas de falta de página; escalonador de E/S com todas as políticas (FIFO, SJF, circular, prioridades, múltiplas filas, SSTF, SCAN, C-SCAN) medindo turnaround e espera; registro de desfazer com faixas protegidas; leitor de GPT com validação de CRC32; MBR; comandos `particoes` e `mapa` do disco inteiro |
-| **2. Concorrência + FAT32** | até 26/11 | Gerenciador de tarefas (PCB, estados, árvore de tarefas, fila limitada produtor/consumidor); gerenciador de travas com grafo de alocação, detecção de deadlock por redução de grafo e prevenção por ordem total; algoritmo do banqueiro; `VolumeFAT32` reescrito sobre a nova camada de dispositivo; navegação (`ls`, `clusters`, `dono`, `hex`) na partição EFI real do PC |
-| **3. NTFS + escrita** | até 10/12 | Boot sector NTFS, registros MFT com fixup, atributos (`$STANDARD_INFORMATION`, `$FILE_NAME`, `$DATA`, `$INDEX_ROOT`/`$INDEX_ALLOCATION`), data runs, diretórios `$I30`; navegação do `C:` real; edição de setor e de arquivo no lugar, com undo log, confirmação e verificação; testes em pendrive e VHD |
-| **4. Interface e fechamento** | até a entrega final | Interface gráfica com painéis dockáveis (navegação, editor hexadecimal, mapa, métricas); modo didático (conceito ao lado do número medido); testes automatizados finais; documentação e apresentação |
+| **1. Dispositivo e partições** | até 12/11 | **Concluída em 30/10.** Cache, escalonador com todas as políticas, registro de desfazer com faixas protegidas, MBR, GPT com CRC32, `particoes`, `mapa`. Falta: ler a GPT do disco real (exige administrador). |
+| **2. Concorrência + FAT32** | até 26/11 | **Concluída em 30/10.** Tarefas, travas, banqueiro, `VolumeFAT32`, `ls`, `clusters`, `dono`, `hex`, fábrica de imagem. Falta: navegação na partição EFI real (exige administrador). |
+| **3. NTFS + escrita** | até 10/12 | **Parcial.** Leitura NTFS completa (MFT com *fixup*, atributos, *data runs*, `$I30`) e edição de setor com desfazer e verificação, concluídas em 30–31/10. Faltam: navegação do `C:` real; edição de arquivo pelo caminho; testes de escrita em pendrive e VHD. |
+| **4. Interface e fechamento** | até a entrega final | **Parcial.** Interface gráfica com painéis dockáveis e modo didático concluídos em 31/10; testes automatizados com 240 casos. Faltam: relatório final e roteiro de apresentação. |
 
-Se sobrar tempo: exFAT, arquivos NTFS comprimidos ou esparsos, e a etapa
-embarcada (cartão SD de Raspberry Pi, boot FAT32 + rootfs ext4).
+Próximos passos, em ordem de prioridade:
+
+1. Execução como administrador: roteiro da seção 5 de `docs/RETOMAR.md`
+   (GPT, EFI, `C:`), registrando a saída real.
+2. Escrita e desfazer num pendrive descartável, com a mesma conferência de
+   SHA-256 feita sobre a imagem.
+3. Relatório final e apresentação, a partir dos comentários do código e das
+   saídas reais da seção 9.
+
+Se sobrar tempo: busca por sequência de bytes, edição de arquivo pelo
+caminho, descompressão LZNT1, exFAT e a etapa embarcada (cartão SD de
+Raspberry Pi, que exigiria um leitor de ext4).
 
 ---
 

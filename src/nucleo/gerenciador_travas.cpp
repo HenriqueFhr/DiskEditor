@@ -511,7 +511,7 @@ std::optional<std::uint64_t> GerenciadorDeTravas::Impl::corrigir() {
     // achar a posse, exatamente por isso.
     for (const Recurso r : kRecursos) {
         TravaDeRecurso& t = estadoDe(r);
-        std::erase_if(t.posses, [vitima](const Elo& p) { return p.tarefa == vitima; });
+        (void)t;
     }
     detidos.erase(vitima);
     ++impassesCorrigidos;

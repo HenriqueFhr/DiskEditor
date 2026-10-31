@@ -15,29 +15,12 @@
 namespace disco::cli {
 namespace {
 
-/// Um caminho que comece com "\\.\" e um dispositivo do Windows; qualquer
-/// outro e um arquivo de imagem.
-bool pareceDispositivoDoWindows(const std::string& caminho) {
-    return caminho.rfind("\\\\.\\", 0) == 0 || caminho.rfind("//./", 0) == 0;
-}
-
-DispositivoPtr abrirSimples(const Argumentos& args) {
-    if (args.posicionais.empty()) {
-        throw std::invalid_argument(
-            "informe o alvo: um arquivo de imagem ou \\\\.\\PhysicalDriveN");
-    }
-    const std::string& alvo = args.posicionais[0];
-    const bool escrita = args.temOpcao("escrita");
-    if (pareceDispositivoDoWindows(alvo)) {
-        return abrirDiscoFisico(alvo, escrita);
-    }
-    const auto setor = static_cast<std::size_t>(args.opcaoNumero("setor", 512));
-    return abrirImagem(alvo, escrita, setor);
-}
-
 int comandoInfo(const Argumentos& args) {
-    const auto dispositivo = abrirSimples(args);
-    const auto& i = dispositivo->info();
+    // Pela pilha completa, como todo comando: assim `info` tambem respeita
+    // --cache, --substituicao e --escalonador, e um nome de politica errado e
+    // recusado aqui em vez de ser silenciosamente ignorado.
+    const auto pilha = abrirAlvo(args);
+    const auto& i = pilha.topo->info();
 
     std::printf("alvo ..................... %s\n", i.caminho.c_str());
     std::printf("descricao ................ %s\n", i.descricao.c_str());
@@ -73,13 +56,14 @@ int comandoHex(const Argumentos& args) {
     if (args.posicionais.size() < 2) {
         throw std::invalid_argument("uso: hex <alvo> <lba> [-n quantidade]");
     }
-    const auto dispositivo = abrirSimples(args);
+    const auto pilha = abrirAlvo(args);
+    auto& dispositivo = *pilha.topo;
     const auto lba = static_cast<Lba>(Argumentos::numero(args.posicionais[1]));
     auto quantidade = static_cast<std::size_t>(args.opcaoNumero("n", 1));
     if (quantidade == 0) quantidade = 1;
 
-    const auto bps = dispositivo->bytesPorSetor();
-    const auto dados = dispositivo->ler(lba, quantidade, Prioridade::Interativa);
+    const auto bps = dispositivo.bytesPorSetor();
+    const auto dados = dispositivo.ler(lba, quantidade, Prioridade::Interativa);
 
     std::printf("setores %llu a %llu  (%zu bytes, offset %llu)\n\n",
                 static_cast<unsigned long long>(lba),

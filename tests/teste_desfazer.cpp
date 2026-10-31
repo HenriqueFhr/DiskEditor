@@ -46,7 +46,7 @@ std::vector<std::byte> setorPadrao(disco::Lba lba) {
 
 std::string fabricarImagem(const char* nome, std::uint64_t setores = 32) {
     const std::string caminho =
-        (std::filesystem::temp_directory_path() / nome).string();
+        prova::caminhoTemporario(nome);
     std::ofstream saida(caminho, std::ios::binary | std::ios::trunc);
     for (disco::Lba l = 0; l < setores; ++l) {
         const auto s = setorPadrao(l);
@@ -472,8 +472,7 @@ int main() {
     PROVA("salvar e carregar o registro preservam as anotacoes") {
         const auto caminho = fabricarImagem("diskeditor_teste_desfazer_13.img");
         const std::string registro =
-            (std::filesystem::temp_directory_path() / "diskeditor_teste_desfazer.log")
-                .string();
+            prova::caminhoTemporario("diskeditor_teste_desfazer.log");
         std::filesystem::remove(registro);
 
         std::vector<disco::AnotacaoDeEscrita> originais;
@@ -524,8 +523,7 @@ int main() {
     PROVA("carregar um registro inexistente lanca ErroDeDispositivo") {
         const auto caminho = fabricarImagem("diskeditor_teste_desfazer_19.img");
         const std::string inexistente =
-            (std::filesystem::temp_directory_path() / "diskeditor_nao_existe.log")
-                .string();
+            prova::caminhoTemporario("diskeditor_nao_existe.log");
         std::filesystem::remove(inexistente);
         auto meio = disco::abrirImagem(caminho, false);
         auto cfg = configSemConfirmacao(inexistente);
@@ -541,8 +539,7 @@ int main() {
     PROVA("um registro corrompido e recusado com erro de estrutura") {
         const auto caminho = fabricarImagem("diskeditor_teste_desfazer_24.img");
         const std::string registro =
-            (std::filesystem::temp_directory_path() / "diskeditor_registro_torto.log")
-                .string();
+            prova::caminhoTemporario("diskeditor_registro_torto.log");
         {
             std::ofstream saida(registro, std::ios::trunc);
             saida << "# DiskEditor - registro de desfazer v1\n";
@@ -561,8 +558,7 @@ int main() {
     PROVA("um registro com bloco hexadecimal truncado e recusado") {
         const auto caminho = fabricarImagem("diskeditor_teste_desfazer_25.img");
         const std::string registro =
-            (std::filesystem::temp_directory_path() / "diskeditor_registro_curto.log")
-                .string();
+            prova::caminhoTemporario("diskeditor_registro_curto.log");
         {
             std::ofstream saida(registro, std::ios::trunc);
             saida << "ANOTACAO 1\n";
@@ -587,8 +583,7 @@ int main() {
     PROVA("abrir e fechar uma sessao nao apaga o registro da sessao anterior") {
         const auto caminho = fabricarImagem("diskeditor_teste_desfazer_26.img");
         const std::string registro =
-            (std::filesystem::temp_directory_path() / "diskeditor_registro_sessao.log")
-                .string();
+            prova::caminhoTemporario("diskeditor_registro_sessao.log");
         std::filesystem::remove(registro);
 
         {   // primeira sessao: grava uma alteracao e fecha

@@ -179,6 +179,46 @@ DispositivoPtr abrirImagem(const std::string& caminho, bool permitirEscrita,
     return std::make_shared<DispositivoImagem>(caminho, permitirEscrita, bytesPorSetor);
 }
 
+DispositivoPtr criarImagem(const std::string& caminho, std::uint64_t tamanhoEmBytes,
+                           std::size_t bytesPorSetor, bool sobrescrever) {
+    namespace fs = std::filesystem;
+
+    if (bytesPorSetor == 0 || (bytesPorSetor & (bytesPorSetor - 1)) != 0) {
+        throw ErroDeDispositivo("o tamanho de setor precisa ser potencia de dois");
+    }
+    if (tamanhoEmBytes < bytesPorSetor) {
+        throw ErroDeDispositivo("a imagem precisa ter ao menos um setor");
+    }
+    if (tamanhoEmBytes % bytesPorSetor != 0) {
+        throw ErroDeDispositivo("o tamanho da imagem precisa ser multiplo do setor");
+    }
+
+    std::error_code ec;
+    if (!sobrescrever && fs::exists(fs::path(caminho), ec)) {
+        throw ErroDeDispositivo("'" + caminho +
+                                "' ja existe. Apague-o antes, ou peca para "
+                                "sobrescrever explicitamente.");
+    }
+
+    {
+        std::ofstream novo(caminho, std::ios::binary | std::ios::trunc);
+        if (!novo) {
+            throw ErroDeDispositivo("nao foi possivel criar '" + caminho + "'");
+        }
+    }
+
+    // `resize_file` nao grava byte algum: pede ao sistema de arquivos do
+    // hospedeiro um arquivo daquele tamanho, o que e instantaneo mesmo para
+    // gigabytes, porque o espaco so e materializado quando escrito.
+    fs::resize_file(fs::path(caminho), tamanhoEmBytes, ec);
+    if (ec) {
+        throw ErroDeDispositivo("nao foi possivel dimensionar '" + caminho + "': " +
+                                ec.message());
+    }
+
+    return abrirImagem(caminho, true, bytesPorSetor);
+}
+
 DispositivoPtr recortarVolume(DispositivoPtr disco, Lba primeiroSetor,
                               std::uint64_t quantidadeDeSetores,
                               std::string descricao, bool permitirEscrita) {

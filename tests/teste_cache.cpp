@@ -39,7 +39,7 @@ std::vector<std::byte> setorEsperado(disco::Lba lba, std::size_t bps = kBps) {
 std::string fabricarImagem(const char* nome, std::uint64_t setores,
                            std::size_t bps = kBps) {
     const std::string caminho =
-        (std::filesystem::temp_directory_path() / nome).string();
+        prova::caminhoTemporario(nome);
     std::ofstream saida(caminho, std::ios::binary | std::ios::trunc);
     for (disco::Lba l = 0; l < setores; ++l) {
         const auto setor = setorEsperado(l, bps);

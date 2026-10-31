@@ -156,15 +156,22 @@ arquivo de outro.**
 
 | Módulo | Arquivos | Camada |
 |---|---|---|
-| **Infraestrutura** (comum) | `CMakeLists.txt`, `compilar.ps1`, todo `include/disco/**`, `src/nucleo/bytes.cpp`, `src/dispositivo/dispositivo.cpp`, `src/dispositivo/imagem.cpp`, `src/dispositivo/disco_fisico_windows.cpp`, `src/arquivos/sistema_arquivos.cpp`, `src/arquivos/montagem.cpp`, `tests/prova.hpp` | 0, 1 |
+| **Infraestrutura** (comum) | `CMakeLists.txt`, `compilar.ps1`, `include/disco/**` exceto os cabeçalhos atribuídos abaixo, `src/nucleo/bytes.cpp`, `src/dispositivo/dispositivo.cpp`, `src/dispositivo/imagem.cpp`, `src/dispositivo/disco_fisico_windows.cpp`, `src/arquivos/sistema_arquivos.cpp`, `src/arquivos/montagem.cpp`, `tests/prova.hpp`, `tests/teste_bytes.cpp` | 0, 1 |
 | **Dispositivo** | `src/dispositivo/cache_setores.cpp`, `escalonador_io.cpp`, `registro_desfazer.cpp`, `pilha.cpp`; `tests/teste_cache.cpp`, `teste_escalonador.cpp`, `teste_desfazer.cpp` | 1 |
-| **Partições** | `src/particao/*.cpp`; `tests/teste_mbr.cpp`, `teste_gpt.cpp` | 2 |
-| **FAT32** | `src/arquivos/fat32/*.cpp`, `include/disco/arquivos/fat32.hpp`; `tests/teste_fat32.cpp` | 3 |
-| **NTFS** | `src/arquivos/ntfs/*.cpp`, `include/disco/arquivos/ntfs.hpp`; `tests/teste_ntfs.cpp` | 3 |
+| **Partições** | `src/particao/*.cpp` (`mbr.cpp`, `gpt.cpp`, `tabela_particoes.cpp`, `tipos.cpp`); `tests/teste_mbr.cpp`, `teste_gpt.cpp` | 2 |
+| **FAT32** | `src/arquivos/fat32/*.cpp` (`bpb.cpp`, `diretorio.cpp`, `volume_fat32.cpp`, `fabrica.cpp`), `include/disco/arquivos/fat32.hpp`; `tests/teste_fat32.cpp` | 3 |
+| **NTFS** | `src/arquivos/ntfs/*.cpp` (`setor_de_boot.cpp`, `registro_mft.cpp`, `atributos.cpp`, `data_runs.cpp`, `indice.cpp`, `volume_ntfs.cpp`, `fabrica.cpp`), `include/disco/arquivos/ntfs.hpp`; `tests/teste_ntfs.cpp` | 3 |
 | **Concorrência** | `src/nucleo/gerenciador_tarefas.cpp`, `gerenciador_travas.cpp`, `banqueiro.cpp`; `tests/teste_tarefas.cpp`, `teste_travas.cpp`, `teste_banqueiro.cpp` | 0 |
-| **Interface gráfica** | `src/ui/*.cpp` | 4 |
-| **Linha de comando** | `src/cli/*.cpp` | 4 |
-| **Modo didático** | `src/didatico/*.cpp` | 4 |
+| **Interface gráfica** | `src/ui/*.cpp` (`aplicativo.cpp`, `sessao.cpp` e os doze `painel_*.cpp`) | 4 |
+| **Linha de comando** | `src/cli/main.cpp`, `alvo.cpp`, `comandos_discos.cpp`, `comandos_dispositivo.cpp`, `comandos_particoes.cpp`, `comandos_arquivos.cpp`, `comandos_imagem.cpp` | 4 |
+| **Modo didático** | `include/disco/didatico/didatico.hpp`, `src/didatico/*.cpp` (`base.cpp` e os quatro `topicos_*.cpp`); em `src/cli/`: `comandos_mapa.cpp`, `comandos_concorrencia.cpp`, `comandos_bench.cpp`, `comandos_didatico.cpp`, `comandos_editar.cpp` | 4 |
+| **Documentação** | `README.md`, `PROJETO_DISKEDITOR.md`, `docs/ARQUITETURA.md`, `docs/RETOMAR.md`, `docs/ementa/*.md` | — |
+
+Os comandos de medida e de edição (`mapa`, `alocacao`, `slack`, `tarefas`,
+`travas`, `banqueiro`, `bench`, `didatico`, `editar`, `desfazer`, `registro`)
+ficam em `src/cli/`, mas pertencem ao módulo didático. Cada um deles termina
+com o parágrafo que liga o número medido ao conceito do slide, e esse texto
+precisa ficar coerente com a base de tópicos.
 
 **Se um cabeçalho público precisar mudar**, não altere: relate a necessidade. O
 cabeçalho é contrato de mais de um módulo, e uma mudança unilateral quebra o
@@ -192,10 +199,13 @@ não foi instalado no sistema. Para remover: apagar a pasta.
 
 `libdisco.a` é biblioteca estática: ela **compila e linka mesmo com símbolos
 ainda não implementados**. Só os executáveis que os referenciam é que falham.
-Portanto, durante o desenvolvimento em paralelo:
-
-- construa `disco` e o seu próprio `teste_*` — isso funciona desde o primeiro dia;
-- `disco-cli` e `diskeditor` só linkam quando todos os módulos estiverem prontos.
+Por isso, durante o desenvolvimento em paralelo, cada módulo construiu `disco`
+e o seu próprio `teste_*` desde o primeiro dia, e `disco-cli` e `diskeditor`
+só linkaram quando todos os módulos ficaram prontos. Esse marco foi atingido em
+30/10/2026 (commit `e396704`). Hoje os dois executáveis linkam e os 11
+executáveis de teste passam, com 240 casos: bytes 8, cache 14, escalonador 12,
+MBR 15, GPT 22, desfazer 30, FAT32 27, NTFS 44, tarefas 18, travas 33,
+banqueiro 17.
 
 Trabalhando em paralelo, use `-Pasta build-<seumodulo>`: duas invocações do
 Ninja na mesma pasta se atropelam.
@@ -235,6 +245,27 @@ implementação, está em:
 - `docs/ementa/topicos-11-17.md` — gerência de memória I a III, sistema de
   arquivos I a III, sistemas embarcados
 
+Desses cerca de 190 tópicos saiu a **base didática do programa**:
+**107 tópicos em 17 unidades**, 99 dos slides e 8 de extensão declarada, em
+`src/didatico/` (`topicos_fundamentos.cpp`, `topicos_processos.cpp`,
+`topicos_memoria.cpp`, `topicos_arquivos.cpp`). Cada tópico registra o texto
+do conceito, a estrutura real de disco ou do programa que o materializa e o
+comando que mede o número correspondente. A base é a fonte normativa desta
+seção. A tabela abaixo é um resumo, e a tabela completa é gerada por:
+
+```
+disco-cli didatico --ementa        tópico × onde aparece, nas 17 unidades
+disco-cli didatico --unidade=12    só os tópicos de uma unidade
+disco-cli didatico <id>            a ficha completa de um tópico
+```
+
+Os tópicos que ficaram de fora não têm contrapartida observável num programa
+em modo usuário que lê setores. São eles: hardware e histórico (UCP,
+barramento, pipelining, fases e tipos de sistema), interrupções e DMA, troca
+de mensagens, jantar dos filósofos, escalonamento de tempo real e de
+multiprocessadores, overlay e partições estáticas/dinâmicas de memória,
+senhas e ACL do NTFS, HPFS, RTOS e Linux embarcado.
+
 Resumo de onde cada unidade aparece **em código executável**:
 
 | Unidade | Tópico | Onde, no programa |
@@ -242,26 +273,27 @@ Resumo de onde cada unidade aparece **em código executável**:
 | 1 | Máquina de níveis, independência de dispositivo | A pilha de decoradores da camada 1 |
 | 1, 6 | Instrução privilegiada, modo usuário × núcleo | `processoElevado()`; o `ERROR_ACCESS_DENIED` ao abrir o disco sem elevação |
 | 2 | Hierarquia de memória, ciclo de leitura | `CacheDeSetores`: molduras, LBA corrente, buffer de setor |
-| 2 | Boot, MBR | Os 440 bytes de código de inicialização, decodificados |
+| 2 | Boot, MBR | Os 440 bytes de código de inicialização, isolados em `TabelaDeParticoes::codigoDeInicializacao` e exibidos (não desmontados) |
 | 3 | Endereço lógico × físico, relocação | `lbaDoCluster()`: `LBA = base + (cluster − primeiro) × setores_por_cluster` |
 | 4, 5 | Concorrência, ocupação 30% × 90% | `GerenciadorDeTarefas` em modo monotarefa × multitarefa, com ocupação medida |
-| 5 | Buffering, interrupção, DMA | Leitura em blocos grandes; E/S assíncrona (`OVERLAPPED`) |
+| 5 | Buffering | Leitura em blocos de vários setores e o cache de setores como buffer. Interrupção, DMA e E/S assíncrona (`OVERLAPPED`) **não** estão no programa: a leitura do disco físico é síncrona (`ReadFile` sem `OVERLAPPED`) |
 | 7, 8 | PCB, estados, transições, árvore de processos | `DescritorDeTarefa` e o registro de `dispatch`/`timerunout`/`wakeup` |
 | 8, 9 | Exclusão mútua, produtor/consumidor, semáforos | `Semaforo`, `FilaLimitada`, `TravaDeGiro` (test-and-set, para comparação) |
 | 9 | Deadlock, Coffman, banqueiro, redução de grafo | `GerenciadorDeTravas`, `Banqueiro` |
-| 10 | FIFO, SJF, circular, prioridades, múltiplas filas | `EscalonadorDeIO`, com turnaround e espera medidos |
+| 10 | FIFO, SJF, circular, prioridades, múltiplas filas (com e sem realimentação) | `EscalonadorDeIO`, com turnaround e espera medidos; `compararPoliticas()` e o comando `bench --escalonador=todas` |
 | 10 (ext.) | Escalonamento de disco: SSTF, SCAN, C-SCAN | O mesmo escalonador, sobre a posição do cabeçote |
 | 11, 15 | Áreas livres, first/best/worst-fit, fragmentação externa | `EspacoLivre::segmentosLivres`, lacunas da tabela de partições |
 | 12 | Memória virtual, ETP, falta de página, dirty bit | `MolduraDeCache` com bits de validade, modificação e referência |
-| 12, 15 | Substituição: Random, FIFO, LRU, NRU, LFU | `PoliticaDeSubstituicao`, trocável em tempo de execução |
+| 12, 15 | Substituição: aleatória, FIFO, LRU, NRU, LFU, segunda chance | `PoliticaDeSubstituicao`, trocável em tempo de execução; `bench --substituicao=todas` e `bench --cache=N1,N2,...` (curva de faltas e procura da anomalia de Belady) |
 | 13 | Segmentação com paginação, base e limite, bits R/W | `DispositivoDeVolume` (base + limite); `FaixaProtegida` |
 | 14 | Diretório como tabela de símbolos, métodos de acesso | `listar()` / `localizar()`, resolvendo caminho passo a passo |
 | 15 | Alocação contígua, encadeada, indexada | `faixasDe()`: cadeia FAT × *data runs* do NTFS |
 | 15 | Espaço livre: bitmap, lista encadeada, tabela de segmentos | `EspacoLivre`, com as três representações sobre os mesmos dados |
 | 16 | Cluster, slack space, FAT12/16/32, FAT1/FAT2, VFAT | `EntradaDeDiretorio::slack()`; contagem de clusters; nomes longos |
-| 16 | NTFS: MFT, journaling, permissões | `VolumeNTFS`; `metadados()` mostrando `$MFT`, `$Bitmap`, `$LogFile` |
-| 17 | Embarcado, firmware, UEFI, alinhamento em flash | Partição EFI (FAT32) do próprio PC; `Particao::alinhadaEm()` |
-| 17 | Cartão SD de Raspberry Pi | Etapa opcional: boot FAT32 + rootfs ext4 na mesma mídia |
+| 16 | NTFS: MFT, journaling | `VolumeNTFS`; `metadados()` mostrando `$MFT`, `$Bitmap`, `$LogFile`; o `RegistroDeDesfazer` como journal do próprio programa (`editar`, `desfazer`, `registro`) |
+| 16 | NTFS: compressão, esparsos | Atributos comprimidos (LZNT1) reconhecidos e com leitura recusada; esparsos lidos com os buracos como zeros. A descompressão não está implementada. Permissões (ACL) não estão na base |
+| 17 | Firmware, UEFI, alinhamento em flash | `Particao::alinhadaEm()` e o relatório de alinhamento de `particoes`. A partição EFI do próprio PC exige administrador e ainda não foi lida |
+| 17 | Cartão SD de Raspberry Pi | **Não implementado**: exigiria um leitor de ext4, que não existe no projeto |
 
 ---
 
@@ -283,6 +315,8 @@ Resumo de onde cada unidade aparece **em código executável**:
   compilador.
 - **Toda leitura confere limites** (`exigeFaixa`) e lança em vez de devolver
   lixo.
-- `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion` estão ligados. Num
-  programa que interpreta bytes crus, um aviso de conversão implícita quase
-  sempre é um erro de decodificação.
+- Estão ligados `-Wall -Wextra -Wpedantic -Wshadow -Wconversion
+  -Wsign-conversion -Wcast-qual -Wdouble-promotion -Wnon-virtual-dtor
+  -Woverloaded-virtual -Wmissing-declarations` (`CMakeLists.txt`), e a meta é
+  zero aviso. Num programa que interpreta bytes crus, um aviso de conversão
+  implícita quase sempre é um erro de decodificação.

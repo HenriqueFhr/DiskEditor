@@ -62,7 +62,7 @@ public:
     }
     [[nodiscard]] std::string gravar(const char* nome) const {
         const std::string caminho =
-            (std::filesystem::temp_directory_path() / nome).string();
+            prova::caminhoTemporario(nome);
         std::ofstream saida(caminho, std::ios::binary | std::ios::trunc);
         saida.write(reinterpret_cast<const char*>(bytes_.data()),
                     static_cast<std::streamsize>(bytes_.size()));
