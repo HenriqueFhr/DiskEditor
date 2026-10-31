@@ -20,49 +20,56 @@ Estado exato do projeto e o que falta. Para retomar, peça:
 - Contrato completo em **`docs/ARQUITETURA.md`**. Ementa levantada
   (~190 tópicos) em **`docs/ementa/`**.
 
-## 2. O que está pronto e verificado
+## 2. O que esta pronto e verificado
 
-**190 casos de teste passando, zero avisos de compilação.** Os dois
-executáveis compilam e linkam: `diskeditor.exe` (27,3 MB) e
-`disco-cli.exe` (17,9 MB), estáticos.
+**240 casos de teste passando** (sequencialmente e com `ctest -j 8`), **zero
+avisos de compilacao**, 23 comandos exercitados sem queda. Os dois executaveis
+sao estaticos: `diskeditor.exe` e `disco-cli.exe`.
 
-| Camada | Módulo | Testes |
+| Camada | Modulo | Casos |
 |---|---|---|
 | 0 | bytes: endianness, CRC32, GUID da UEFI, UTF-16, datas | 8 |
-| 0 | gerenciador de tarefas: PCB, estados, FORK/JOIN, semáforos, produtor/consumidor | 18 |
-| 1 | imagem, disco físico Windows, recorte de volume (base+limite) | — |
-| 1 | cache de setores: 6 políticas de substituição, ETP, métricas | 14 |
-| 1 | escalonador de E/S: 9 políticas, turnaround, deslocamento do cabeçote | 12 |
+| 0 | tarefas: PCB, estados, FORK/JOIN, semaforos, produtor/consumidor | 18 |
+| 0 | travas: grafo de alocacao, Coffman, reducao, prevencao, correcao | 33 |
+| 0 | banqueiro: tabela P/T/M, estado seguro, sequencia segura | 17 |
+| 1 | imagem, disco fisico Windows, recorte de volume (base+limite) | - |
+| 1 | cache: 6 politicas de substituicao, ETP, metricas | 14 |
+| 1 | escalonador: 9 politicas, turnaround, deslocamento do cabecote | 12 |
 | 1 | registro de desfazer e faixas protegidas | 30 |
-| 2 | MBR, cadeia estendida | 15 |
-| 2 | GPT, dois CRC32, cópia de segurança | 22 |
-| 3 | FAT32 completo + fábrica de imagem byte a byte | 27 |
-| 3 | NTFS: fixup, MFT, atributos, data runs, índices `$I30`, `$Bitmap` | 44 |
-| 4 | CLI: `discos`, `info`, `hex`, `particoes`, `volume`, `ls`, `clusters`, `cat`, `dono`, `livres`, `metadados`, `criar-imagem` | — |
-| 4 | GUI: casca (janela, dock space, menu por camada, barra de estado), painel de dispositivo, editor hexadecimal | — |
+| 2 | MBR com cadeia estendida | 15 |
+| 2 | GPT: dois CRC32, copia de seguranca | 22 |
+| 3 | FAT32 completo + fabrica de imagem byte a byte | 27 |
+| 3 | NTFS: fixup, MFT, atributos, data runs, indices $I30, $Bitmap | 44 |
+| 4 | CLI: 23 comandos | - |
+| 4 | GUI: 12 paineis, arranjo padrao de ancoragem | - |
 
-**Verificado de ponta a ponta** sobre a imagem gerada pela fábrica: tabela de
-partições com a lacuna de 1 MiB relatada; `ls` com o arquivo apagado aparecendo
-como `?EGREDO.TXT`; nome longo de 38 caracteres remontado; o arquivo
-fragmentado com as 12 descontinuidades e o slack de 24 bytes; o espaço livre
-nas três representações dos slides com o custo de cada uma.
+**Verificado na pratica** (nao so compilado):
+- a imagem gerada pela fabrica, lida pelo proprio leitor: particoes com a lacuna
+  de 1 MiB, `ls` mostrando o apagado como `?EGREDO.TXT`, nome longo de 38
+  caracteres remontado, arquivo fragmentado com 12 descontinuidades, espaco
+  livre nas tres representacoes;
+- o ciclo `editar` -> `desfazer`: recusa sem `--escrita` (codigo 2), recusa na
+  faixa vital (codigo 3), e **SHA-256 identico ao original** depois de desfazer;
+- o impasse: as quatro condicoes de Coffman em SIM, estavel em tres execucoes,
+  e `--prevencao` recusando a aquisicao fora de ordem;
+- a **janela aberta e conferida na tela** (commit e2d8645).
 
-**Números que os testes já medem**, para o relatório:
-- ocupação monotarefa ~31% × multitarefa ~81–96% (slide 05)
+**Numeros que os testes ja medem**, para o relatorio:
+- ocupacao monotarefa ~31% x multitarefa ~81-96% (slide 05)
 - ~125 mil giros queimados na espera ocupada do test-and-set (slide 09)
 - gargalo produtor/consumidor contado nos dois sentidos (slide 08)
 
-## 3. Em andamento (três agentes, 30/10)
+Ressalva: sobre a imagem de 64 MiB o `tarefas --comparar` dura microssegundos e
+a ocupacao oscila muito entre execucoes. Para o numero do slide 05, use um
+volume grande.
 
-| Frente | Entrega |
-|---|---|
-| Testes de sincronização | `tests/teste_travas.cpp`, `teste_banqueiro.cpp` — os dois módulos (711 + 274 linhas) **nunca foram executados** |
-| Painéis da GUI | partições, navegação, clusters, mapa, cache, escalonador, tarefas, travas, desfazer, ajuda |
-| Modo didático | `src/didatico/` + comandos `mapa`, `alocacao`, `slack`, `tarefas`, `travas`, `banqueiro`, `bench`, `editar`, `didatico` |
+## 3. Auditoria de 31/10
 
-Se algum deles for interrompido: o trabalho parcial fica em disco e é
-commitado. Audite o que existe antes de reescrever — foi assim que os módulos
-anteriores foram recuperados.
+Varreu as regras da arquitetura, os 23 comandos, a densidade dos testes e a
+consistencia entre documento e codigo. Cinco correcoes, registradas no commit
+a70d3a9. Duas afirmacoes FALSAS foram encontradas na documentacao (E/S
+assincrona com OVERLAPPED, que nao existe; e os 440 bytes de boot
+"decodificados", quando sao apenas exibidos).
 
 ## 4. O que falta
 
