@@ -184,6 +184,34 @@ automaticamente.
 
 ---
 
+## 4.1 Versionamento com agentes em paralelo
+
+**Nunca use `git add -A` enquanto houver trabalho em paralelo na árvore.**
+Commite por caminho explícito.
+
+Isto não é preferência de estilo: já custou caro. Durante a auditoria de
+31/10, um `git add -A` varreu `src/nucleo/gerenciador_travas.cpp` no exato
+momento em que uma varredura de mutação tinha um mutante aplicado na cópia de
+trabalho. O commit `a70d3a9` gravou no HEAD uma versão em que a correção de
+impasse **escolhia a vítima, anunciava a correção e não liberava os recursos
+dela**. O defeito sobreviveu no HEAD até alguém notar que
+`git diff --stat` não fechava.
+
+Três coisas salvaram o caso, e vale saber quais:
+
+1. a suíte de testes pegava o defeito — compilar a versão do HEAD faz
+   `teste_travas` falhar no caso "a correção toma à força os recursos da vítima
+   de menor custo";
+2. a cópia de trabalho estava correta, então nada se perdeu;
+3. alguém conferiu `git diff` em vez de confiar que a árvore estava limpa.
+
+A regra prática: antes de commitar, rode `git status --short` e commite apenas
+os caminhos que você mesmo alterou. Se um arquivo de outro módulo aparecer
+modificado sem que você o tenha tocado, **não o inclua** — ou pior que perder o
+trabalho dele, você grava um estado intermediário como se fosse final.
+
+---
+
 ## 5. Compilar e testar
 
 ```powershell
