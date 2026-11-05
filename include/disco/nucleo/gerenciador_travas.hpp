@@ -192,7 +192,8 @@ enum class RecursoContavel : int {
 [[nodiscard]] const char* nomeDoRecursoContavel(RecursoContavel r);
 
 /// A tabela P / T / M dos slides para uma tarefa:
-/// P = possui agora, T = total que pode vir a pedir, M = ainda pode pedir.
+/// P = processo, T = quanto TEM agora (`possui`), M = o MAXIMO declarado
+/// (`totalMaximo`). O que ainda pode pedir e M - T (`aindaPodePedir`).
 struct LinhaDoBanqueiro {
     std::uint64_t idDaTarefa{0};
     std::string nomeDaTarefa;

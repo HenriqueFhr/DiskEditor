@@ -736,6 +736,78 @@ int main() {
         CONFERE(conseguiu.load());
     }
 
+    PROVA("uma corrente de espera longa reduz por completo, em varias passadas") {
+        // T2 espera o volume, que T1 detem; T1 espera a tabela, que T3 detem.
+        // E uma corrente, nao um ciclo. Na ordem em que o grafo e montado
+        // (volume, T1, T2, tabela, T3), a primeira passada so reduz T2 e T3; o
+        // volume, T1 e a tabela so ficam reduziveis DEPOIS disso. Mata dois
+        // mutantes da reducao: parar depois de uma passada, e contar as setas
+        // de nos ja reduzidos (o que equivale a nunca reavaliar ninguem).
+        GerenciadorDeTravas g(semDetectorDeFundo(false));
+        Guarda tabela = g.adquirir(3, Recurso::TabelaDeArquivos, kEx);
+
+        std::atomic<bool> t1Detem{false};
+        std::atomic<int> concluiram{0};
+        std::thread t1([&] {
+            try {
+                Guarda vol = g.adquirir(1, Recurso::Volume, kEx);
+                t1Detem.store(true);
+                Guarda tab = g.adquirir(1, Recurso::TabelaDeArquivos, kEx);
+                ++concluiram;
+            } catch (const std::exception&) {
+            }
+        });
+        CONFERE(esperarAte([&] { return t1Detem.load() && quantosPedidos(g) == 1; }));
+        std::thread t2([&] {
+            try {
+                Guarda vol = g.adquirir(2, Recurso::Volume, kEx);
+                ++concluiram;
+            } catch (const std::exception&) {
+            }
+        });
+        CONFERE(esperarAte([&] { return quantosPedidos(g) == 2; }));
+
+        const DiagnosticoDeImpasse dg = g.detectar();
+        CONFERE(!dg.haImpasse);
+        CONFERE(dg.tarefasEmImpasse.empty());
+        CONFERE(!dg.passosDaReducao.empty());
+        CONFERE(contem(dg.passosDaReducao.back(), "totalmente reduzido"));
+        // Cinco nos, cinco passos de reducao, mais a linha do veredito.
+        CONFERE_IGUAL(dg.passosDaReducao.size(), std::size_t{6});
+
+        tabela.liberar();
+        t1.join();
+        t2.join();
+        CONFERE_IGUAL(concluiram.load(), 2);
+    }
+
+    PROVA("um leitor barrado por um escritor configura exclusao mutua") {
+        // A primeira condicao de Coffman nao exige que OS DOIS lados sejam
+        // exclusivos: basta um. O leitor pede em modo compartilhado e e barrado
+        // pelo escritor que detem em modo exclusivo. Mata o mutante que troca o
+        // "||" da conferencia por "&&".
+        GerenciadorDeTravas g(semDetectorDeFundo(false));
+        Guarda escritor = g.adquirir(1, Recurso::Volume, kEx);
+
+        std::atomic<bool> leu{false};
+        std::thread leitor([&] {
+            try {
+                Guarda l = g.adquirir(2, Recurso::Volume, kCo);
+                leu.store(true);
+            } catch (const std::exception&) {
+            }
+        });
+        CONFERE(esperarAte([&] { return quantosPedidos(g) == 1; }));
+
+        const DiagnosticoDeImpasse dg = g.detectar();
+        CONFERE(!dg.haImpasse);
+        CONFERE(dg.exclusaoMutua);
+
+        escritor.liberar();
+        leitor.join();
+        CONFERE(leu.load());
+    }
+
     PROVA("corrigirImpasse nao escolhe vitima quando nao ha impasse") {
         GerenciadorDeTravas g(semDetectorDeFundo(false));
         CONFERE(!g.corrigirImpasse().has_value());
@@ -951,6 +1023,105 @@ int main() {
             CONFERE((r1.load() == 2 && r2.load() == 1) ||
                     (r1.load() == 1 && r2.load() == 2));
         }
+    }
+
+    PROVA("o detector periodico NAO corrige antes do limite de espera") {
+        // O outro lado do caso anterior. O detector roda a cada 5 ms e acha o
+        // ciclo logo, mas o limite de espera e longo: antes dele, o impasse
+        // ainda pode ser uma espera legitima e demorada, e ninguem pode ser
+        // escolhido como vitima. Escrito para matar o mutante que inverte a
+        // comparacao com o limite (">=" virando "<"): com ele, o detector
+        // corrige justamente as esperas CURTAS, e o caso anterior nao percebe.
+        GerenciadorDeTravas::Config cfg;
+        cfg.exigirOrdemTotal = false;
+        cfg.detectarPeriodicamente = true;
+        cfg.intervaloDeDeteccaoMs = 5;
+        cfg.limiteDeEsperaMs = 600000;   // dez minutos: nunca vence durante o caso
+        GerenciadorDeTravas g(cfg);
+
+        std::atomic<bool> chegou1{false};
+        std::atomic<bool> chegou2{false};
+        std::atomic<int> r1{0};
+        std::atomic<int> r2{0};
+        Portao portao;
+
+        const auto corpo = [&](std::uint64_t id, Recurso primeiro, Recurso segundo,
+                               std::atomic<bool>& chegou, std::atomic<int>& r) {
+            try {
+                Guarda g1 = g.adquirir(id, primeiro, kEx);
+                chegou.store(true);
+                if (!portao.esperar()) { r.store(3); return; }
+                Guarda g2 = g.adquirir(id, segundo, kEx);
+                r.store(1);
+            } catch (const ImpasseDetectado&) {
+                r.store(2);
+            } catch (const std::exception&) {
+                r.store(3);
+            }
+        };
+
+        std::thread t1([&] { corpo(1, Recurso::Volume, Recurso::MapaDeOcupacao,
+                                   chegou1, r1); });
+        std::thread t2([&] { corpo(2, Recurso::MapaDeOcupacao, Recurso::Volume,
+                                   chegou2, r2); });
+
+        CONFERE(esperarAte([&] { return chegou1.load() && chegou2.load(); }));
+        portao.abrir();
+        CONFERE(esperarAte([&] { return quantosPedidos(g) == 2; }));
+
+        // Este sleep NAO sincroniza nada: e a janela em que um detector errado
+        // teria a chance de agir. 300 ms sao ~60 rodadas de deteccao.
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+        const DiagnosticoDeImpasse dg = g.detectar();
+        CONFERE(dg.haImpasse);                        // o impasse continua la
+        CONFERE_IGUAL(r1.load(), 0);                  // ninguem foi vitima
+        CONFERE_IGUAL(r2.load(), 0);
+        CONFERE_IGUAL(quantosAlocados(g), std::size_t{2});
+
+        // Desmontagem: a correcao manual solta as duas, como no caso de uso.
+        for (int tentativa = 0; tentativa < 20; ++tentativa) {
+            if (r1.load() != 0 && r2.load() != 0) break;
+            (void)g.corrigirImpasse();
+            (void)esperarAte([&] { return r1.load() != 0 && r2.load() != 0; }, 100);
+        }
+        t1.join();
+        t2.join();
+        CONFERE((r1.load() == 2 && r2.load() == 1) ||
+                (r1.load() == 1 && r2.load() == 2));
+    }
+
+    PROVA("quem soltou tudo e agora espera nao esta em posse e espera") {
+        // A segunda condicao de Coffman exige as DUAS coisas ao mesmo tempo:
+        // deter algum recurso E esperar por outro. A tarefa 1 deteve o volume,
+        // soltou, e agora espera pela tabela de arquivos, que a tarefa 2 detem.
+        // Ela ESPERA, mas nao DETEM mais nada - e a tarefa 2 detem sem esperar.
+        // Mata a combinacao de dois mutantes que, sozinhos, sao equivalentes:
+        // `liberar` deixar a lista vazia em `detidos` e a conferencia de Coffman
+        // nao descartar a lista vazia.
+        GerenciadorDeTravas g(semDetectorDeFundo(false));
+        {
+            Guarda passageira = g.adquirir(1, Recurso::Volume, kEx);
+        }
+        Guarda detida = g.adquirir(2, Recurso::TabelaDeArquivos, kEx);
+
+        std::atomic<bool> conseguiu{false};
+        std::thread pretendente([&] {
+            try {
+                Guarda espera = g.adquirir(1, Recurso::TabelaDeArquivos, kEx);
+                conseguiu.store(true);
+            } catch (const std::exception&) {
+            }
+        });
+        CONFERE(esperarAte([&] { return quantosPedidos(g) == 1; }));
+
+        const DiagnosticoDeImpasse dg = g.detectar();
+        CONFERE(!dg.haImpasse);
+        CONFERE(!dg.esperaPorRecurso);
+
+        detida.liberar();
+        pretendente.join();
+        CONFERE(conseguiu.load());
     }
 
     PROVA("um impasse de tres tarefas em anel tambem e encontrado e corrigido") {

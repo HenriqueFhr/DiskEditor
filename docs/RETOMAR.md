@@ -1,4 +1,4 @@
-# Ponto de retomada — 31/10/2026
+# Ponto de retomada — 03/11/2026
 
 Estado exato do projeto e o que falta. Para retomar, peça:
 **"continue de `docs/RETOMAR.md`"**.
@@ -22,7 +22,7 @@ Estado exato do projeto e o que falta. Para retomar, peça:
 
 ## 2. O que esta pronto e verificado
 
-**240 casos de teste passando** (sequencialmente e com `ctest -j 8`), **zero
+**245 casos de teste passando** (sequencialmente e com `ctest -j 8`, dez rodadas seguidas), **zero
 avisos de compilacao**, 23 comandos exercitados sem queda. Os dois executaveis
 sao estaticos: `diskeditor.exe` e `disco-cli.exe`.
 
@@ -30,14 +30,14 @@ sao estaticos: `diskeditor.exe` e `disco-cli.exe`.
 |---|---|---|
 | 0 | bytes: endianness, CRC32, GUID da UEFI, UTF-16, datas | 8 |
 | 0 | tarefas: PCB, estados, FORK/JOIN, semaforos, produtor/consumidor | 18 |
-| 0 | travas: grafo de alocacao, Coffman, reducao, prevencao, correcao | 33 |
+| 0 | travas: grafo de alocacao, Coffman, reducao, prevencao, correcao | 37 |
 | 0 | banqueiro: tabela P/T/M, estado seguro, sequencia segura | 17 |
 | 1 | imagem, disco fisico Windows, recorte de volume (base+limite) | - |
 | 1 | cache: 6 politicas de substituicao, ETP, metricas | 14 |
 | 1 | escalonador: 9 politicas, turnaround, deslocamento do cabecote | 12 |
 | 1 | registro de desfazer e faixas protegidas | 30 |
 | 2 | MBR com cadeia estendida | 15 |
-| 2 | GPT: dois CRC32, copia de seguranca | 22 |
+| 2 | GPT: dois CRC32, copia de seguranca, faixas protegidas | 23 |
 | 3 | FAT32 completo + fabrica de imagem byte a byte | 27 |
 | 3 | NTFS: fixup, MFT, atributos, data runs, indices $I30, $Bitmap | 44 |
 | 4 | CLI: 23 comandos | - |
@@ -71,6 +71,33 @@ a70d3a9. Duas afirmacoes FALSAS foram encontradas na documentacao (E/S
 assincrona com OVERLAPPED, que nao existe; e os 440 bytes de boot
 "decodificados", quando sao apenas exibidos).
 
+## 3.1 Sessão de 03/11
+
+Feito sem elevação, tudo verificado:
+
+- **Varredura de mutação de `gerenciador_travas.cpp` refeita do zero**, numa
+  worktree separada (`..\diskeditor-mutacao`), para que nenhum mutante pudesse
+  chegar à cópia de trabalho. Foram 48 mutantes mais uma combinação. Quatro
+  buracos reais viraram quatro casos novos, e cada mutante foi **reaplicado**
+  contra o seu caso e morreu. Os sobreviventes restantes foram analisados um a
+  um: todos são equivalentes. Detalhes em `docs/GUIA_DO_PROJETO.md` §8.3.
+- **Defeito de segurança corrigido:** a CLI não protegia a tabela de partições.
+  `editar x.img 0 0 FF --escrita --sim` gravava no MBR e devolvia 0. Agora as
+  faixas de MBR e GPT vêm da camada 2 (`faixasDoParticionamento`), e a GUI e a
+  CLI aplicam a mesma lista. A recusa foi conferida com código 3, e o ciclo
+  editar → desfazer continua devolvendo o SHA-256 original.
+- **GUI:** o registro de desfazer passa a ser gravado em `<imagem>.desfazer.txt`,
+  o mesmo arquivo da CLI. Antes o botão "salvar" anunciava sucesso sem gravar
+  nada. Isto foi **compilado, mas não exercitado na janela**.
+- **Teste instável corrigido:** `teste_fat32` caía (SEGFAULT) sob `ctest -j 8`
+  por um use-after-free no próprio teste, com um ponteiro para um vetor
+  temporário de `listar()`.
+- Comentários corrigidos: notação P/T/M, slide 08 → 09, "quarta via",
+  FilaLimitada.
+- **Agente professor:** `docs/GUIA_DO_PROJETO.md` (explicação completa e
+  perguntas prováveis) e `docs/ROTEIRO_APRESENTACAO.md` (20 min, com os
+  comandos).
+
 ## 4. O que falta
 
 1. **Escrita em alvo fisico.** O ciclo `editar` - `desfazer` foi exercitado e
@@ -79,11 +106,9 @@ assincrona com OVERLAPPED, que nao existe; e os 440 bytes de boot
 2. **Ler o disco real.** A GPT, a particao EFI e o `C:` deste computador nunca
    foram lidos: exige janela elevada (secao 5). E o teste que falta para o
    trabalho afirmar que funciona no disco do PC, e nao so em imagens.
-3. **Reaplicar os mutantes sobreviventes** da varredura de
-   `gerenciador_travas.cpp` contra os casos escritos para cobri-los. Cobrir um
-   buraco sem reverificar deixa a correcao sem prova.
-4. **Relatorio final** e roteiro de apresentacao, puxando dos comentarios do
-   codigo (foram escritos para virar texto) e das saidas reais dos comandos.
+3. **Relatorio final escrito.** O guia e o roteiro de apresentacao ja existem
+   (`docs/GUIA_DO_PROJETO.md` e `docs/ROTEIRO_APRESENTACAO.md`) e servem de base.
+4. **Exercitar na janela** o journal da GUI: editar, fechar, reabrir e desfazer.
 5. **Etapa opcional**: cartao SD de Raspberry Pi (boot FAT32 + rootfs ext4),
    que exigiria um leitor de ext4, inexistente no projeto.
 

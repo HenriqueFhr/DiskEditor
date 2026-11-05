@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "disco/dispositivo/dispositivo.hpp"
+#include "disco/dispositivo/registro_desfazer.hpp"
 
 namespace disco {
 
@@ -175,6 +176,16 @@ struct TabelaDeParticoes {
 /// Le somente a GPT, usando a copia de seguranca se a primaria estiver
 /// corrompida (e registrando isso em `achados`).
 [[nodiscard]] TabelaDeParticoes lerGpt(Dispositivo& dispositivo);
+
+/// As faixas do PARTICIONAMENTO que nenhuma escrita pode tocar: o setor 0
+/// (MBR, ou o setor de boot de uma midia sem particoes) e, num disco GPT, o
+/// cabecalho primario, o vetor de entradas e a copia de seguranca do fim do
+/// disco. Valem para qualquer alvo, antes de o sistema de arquivos declarar as
+/// suas em `faixasVitais()`. Um byte errado aqui torna o disco inteiro
+/// inacessivel. Usada pela GUI (Sessao) e pela CLI (editar), para que as duas
+/// portas de escrita protejam exatamente o mesmo.
+[[nodiscard]] std::vector<FaixaProtegida> faixasDoParticionamento(
+    const TabelaDeParticoes& tabela, std::uint64_t totalDeSetores);
 
 /// Identifica o provavel sistema de arquivos pelo primeiro setor do volume.
 [[nodiscard]] PalpiteDeSistemaDeArquivos palpitarSistemaDeArquivos(

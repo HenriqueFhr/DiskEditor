@@ -351,4 +351,22 @@ TabelaDeParticoes lerTabelaDeParticoes(Dispositivo& dispositivo) {
     return r;
 }
 
+std::vector<FaixaProtegida> faixasDoParticionamento(const TabelaDeParticoes& tabela,
+                                                    std::uint64_t totalDeSetores) {
+    // Escrita negada, leitura permitida: o editor precisa MOSTRAR estes setores,
+    // so nao pode altera-los.
+    std::vector<FaixaProtegida> faixas;
+    faixas.push_back({0, 1, "MBR / setor de particionamento", true, false});
+    if (tabela.gpt) {
+        faixas.push_back({1, 1, "cabecalho GPT primario", true, false});
+        // O vetor de entradas costuma ocupar 32 setores a partir do LBA 2.
+        faixas.push_back({2, 32, "entradas de particao da GPT", true, false});
+        if (totalDeSetores > 33) {
+            faixas.push_back(
+                {totalDeSetores - 33, 33, "copia de seguranca da GPT", true, false});
+        }
+    }
+    return faixas;
+}
+
 }  // namespace disco

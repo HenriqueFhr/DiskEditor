@@ -125,6 +125,10 @@ public:
     /// relatorio do trabalho).
     void salvarRegistro() const;
     void carregarRegistro();
+    /// Onde o registro e gravado. Vazio: so em memoria, e `salvarRegistro` nao
+    /// grava nada - quem oferece "salvar" ao usuario tem de conferir isto antes
+    /// de anunciar sucesso.
+    [[nodiscard]] const std::string& arquivoDoRegistro() const;
 
 private:
     struct Impl;

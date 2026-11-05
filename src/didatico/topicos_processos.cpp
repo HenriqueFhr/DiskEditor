@@ -261,8 +261,10 @@ std::vector<Topico> topicosDeProcessos() {
         .ondeNoPrograma =
             "FilaLimitada<T>: dois Semaforo (vazias_ e cheias_) e um mutex. Mede "
             "bloqueiosDeProdutor (consumidor lento) e bloqueiosDeConsumidor (produtor "
-            "lento), alem da maior ocupacao observada - o gargalo em numero.",
-        .comoObservar = "disco-cli tarefas demo.img --particao=1 --didatico",
+            "lento), alem da maior ocupacao observada - o gargalo em numero. "
+            "Hoje so os testes a exercitam: nenhum comando nem painel a usa ainda.",
+        .comoObservar = "build\\teste_tarefas.exe  (caso \"produtor/consumidor: a fila "
+                        "limitada nao perde nem duplica item\")",
         .estruturasReais = {"FilaLimitada", "Semaforo::vezesQueBloqueou()"},
     },
     {

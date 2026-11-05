@@ -29,3 +29,10 @@ desktop.ini
 
 # Configuracao do Maestri (ferramenta de orquestracao, nao faz parte do trabalho)
 .maestri/
+
+# Saidas de execucao da GUI e do journal
+*.desfazer.txt
+diskeditor-layout.ini
+
+# Plano de ensino (material da disciplina)
+planodeensino.txt

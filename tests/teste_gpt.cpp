@@ -522,6 +522,33 @@ int main() {
         CONFERE(temAchadoCom(t, "nao traz o MBR protetor"));
     }
 
+    PROVA("as faixas do particionamento protegem MBR, cabecalho, entradas e copia da GPT") {
+        // A lista que a GUI e a CLI aplicam antes de qualquer escrita. Num disco
+        // GPT: o setor 0, o LBA 1, os 32 setores de entradas e os 33 do fim.
+        auto dev = disco::abrirImagem(gptBoa, false);
+        const auto t = disco::lerTabelaDeParticoes(*dev);
+        const auto faixas = disco::faixasDoParticionamento(t, kTotalDeSetores);
+        CONFERE_IGUAL(faixas.size(), std::size_t{4});
+        if (faixas.size() == 4) {
+            CONFERE_IGUAL(faixas[0].primeiroSetor, disco::Lba{0});
+            CONFERE_IGUAL(faixas[1].primeiroSetor, disco::Lba{1});
+            CONFERE_IGUAL(faixas[2].primeiroSetor, disco::Lba{2});
+            CONFERE_IGUAL(faixas[2].quantidadeDeSetores, std::uint64_t{32});
+            CONFERE_IGUAL(faixas[3].primeiroSetor, disco::Lba{kTotalDeSetores - 33});
+            CONFERE_IGUAL(faixas[3].quantidadeDeSetores, std::uint64_t{33});
+        }
+        // Todas negam a escrita e permitem a leitura: o editor precisa mostrar.
+        for (const auto& f : faixas) {
+            CONFERE(!f.escritaPermitida);
+            CONFERE(f.leituraPermitida);
+        }
+        // Sem GPT, so o setor 0 entra.
+        disco::TabelaDeParticoes soMbr;
+        const auto doMbr = disco::faixasDoParticionamento(soMbr, kTotalDeSetores);
+        CONFERE_IGUAL(doMbr.size(), std::size_t{1});
+        if (!doMbr.empty()) CONFERE_IGUAL(doMbr[0].primeiroSetor, disco::Lba{0});
+    }
+
     PROVA("as lacunas da GPT cobrem o inicio e o fim reservados") {
         auto dev = disco::abrirImagem(gptBoa, false);
         const auto t = disco::lerGpt(*dev);

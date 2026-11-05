@@ -14,8 +14,13 @@
 //      prevencao .............. conferirOrdemTotal: ataca a ESPERA CIRCULAR
 //      correcao ............... corrigirImpasse: elimina a vitima de menor custo
 //
-// A prevencao escolhida e a quarta via dos slides - impor uma ORDEM TOTAL de
-// aquisicao - porque e a unica das quatro cujo efeito colateral o programa pode
+// A prevencao ataca a quarta condicao, a ESPERA CIRCULAR. ATENCAO: a tecnica
+// nao e a do slide. O slide 09 propoe, para a espera circular, "usar apenas um
+// recurso por vez; se precisar de outro, liberar o primeiro". Aqui se usa a
+// variante classica da literatura (Silberschatz, Tanenbaum): impor uma ORDEM
+// TOTAL de aquisicao, que impede o ciclo sem obrigar a soltar o que se detem -
+// e soltar o volume no meio de uma edicao nao e aceitavel. Atacar a espera
+// circular e a unica das quatro vias cujo efeito colateral o programa pode
 // pagar: atacar a exclusao mutua exigiria recurso compartilhavel (o volume nao
 // e), atacar a posse-e-espera exigiria pedir tudo de uma vez (e o volume ficaria
 // travado durante toda a edicao) e atacar a nao-preempcao significaria tomar a

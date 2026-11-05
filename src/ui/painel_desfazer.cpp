@@ -156,9 +156,22 @@ private:
         ImGui::SameLine();
         if (ImGui::Button("salvar o registro em arquivo")) {
             comRegistro(sessao, [this](RegistroDeDesfazer& r) {
+                // Sem arquivo configurado, salvarRegistro() nao grava nada.
+                // Antes este botao anunciava sucesso mesmo assim.
+                if (r.arquivoDoRegistro().empty()) {
+                    relatar("este alvo mantem o registro so em memoria (disco "
+                            "fisico): nada foi gravado em arquivo",
+                            true);
+                    return;
+                }
+                if (r.quantidadeDeAnotacoes() == 0) {
+                    relatar("nenhuma escrita registrada: nao ha o que salvar", false);
+                    return;
+                }
                 r.salvarRegistro();
-                relatar("registro salvo: ele sobrevive ao fechamento do programa,"
-                        " como um journal de verdade",
+                relatar("registro salvo em " + r.arquivoDoRegistro() +
+                            ": ele sobrevive ao fechamento do programa, como um "
+                            "journal de verdade",
                         false);
             });
         }

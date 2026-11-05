@@ -49,7 +49,7 @@
 namespace disco {
 
 // ---------------------------------------------------------------------------
-// Semaforo contador - as operacoes Down/Up (P/V) do slide 08
+// Semaforo contador - as operacoes Down/Up (P/V) do slide 09
 // ---------------------------------------------------------------------------
 
 Semaforo::Semaforo(int valorInicial) : valor_(valorInicial), minimo_(valorInicial) {}
@@ -113,7 +113,7 @@ std::size_t Semaforo::esperandoAgora() const {
 // ---------------------------------------------------------------------------
 
 void TravaDeGiro::entrar() {
-    // `test_and_set` e a instrucao INDIVISIVEL do slide 08. O laco e a espera
+    // `test_and_set` e a instrucao INDIVISIVEL do slide 09. O laco e a espera
     // ocupada que os slides condenam: cada volta e processamento queimado a
     // troco de nada, e `giros_` mede exatamente esse desperdicio. O semaforo
     // acima nao tem esse contador porque nao tem esse desperdicio: quem nao
@@ -255,7 +255,7 @@ struct GerenciadorDeTarefas::Impl {
     double somaProcessamentoMs{0.0};
 
     /// Vagas na fila de prontos: a `capacidadeDaFila` da Config, aplicada de
-    /// verdade. E o semaforo contador "vazio" do slide 08 governando um pool.
+    /// verdade. E o semaforo contador "vazio" do slide 09 governando um pool.
     std::optional<Semaforo> vagas;
 
     // -- contexto entregue ao corpo da tarefa ------------------------------

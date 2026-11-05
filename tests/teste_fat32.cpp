@@ -345,7 +345,13 @@ int main() {
 
     PROVA("um LFN com soma de verificacao errada e relatado como orfao") {
         auto m = montarImagem();
-        const auto* longo = achar(m.fat->listar("\\"), kNomeLongo);
+        // A lista PRECISA ter nome: `achar` devolve um ponteiro para dentro
+        // dela. Com `achar(m.fat->listar("\\"), ...)` o vetor temporario morria
+        // no fim da linha e `longo` apontava para memoria liberada - o caso
+        // passava ou quebrava conforme o heap fosse reaproveitado (falhava sob
+        // `ctest -j 8`, passava sozinho).
+        const auto raizAntes = m.fat->listar("\\");
+        const auto* longo = achar(raizAntes, kNomeLongo);
         CONFERE(longo != nullptr);
         if (longo == nullptr) return 1;
         // Estraga a soma de verificacao da primeira entrada LFN do grupo. Ela

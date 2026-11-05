@@ -664,7 +664,9 @@ int comandoTravas(const Argumentos& args) {
         std::printf(
             "\nCOM A PREVENCAO LIGADA O IMPASSE NAO OCORRE.\n"
             "A quarta via do slide 09 - atacar a espera circular - e implementada\n"
-            "como ORDEM TOTAL de aquisicao: os recursos tem ordem crescente e pedir\n"
+            "como ORDEM TOTAL de aquisicao (o slide sugere usar um recurso por vez;\n"
+            "a ordem total e a variante classica, que nao obriga a soltar o que ja\n"
+            "se detem): os recursos tem ordem crescente e pedir\n"
             "um de ordem menor ou igual a de outro ja detido e RECUSADO na hora, com\n"
             "OrdemDeTravasViolada. A tarefa que tentou adquirir fora de ordem nao\n"
             "esperou por nada: ela recebeu um erro. O preco e que o programa passa a\n"

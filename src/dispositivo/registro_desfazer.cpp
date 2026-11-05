@@ -499,6 +499,11 @@ void RegistroDeDesfazer::salvarRegistro() const {
     d->salvar();
 }
 
+const std::string& RegistroDeDesfazer::arquivoDoRegistro() const {
+    // A Config e fixada no construtor e nunca muda: ler sem a trava e seguro.
+    return d->cfg.arquivoDoRegistro;
+}
+
 void RegistroDeDesfazer::carregarRegistro() {
     if (d->cfg.arquivoDoRegistro.empty()) return;
     std::ifstream entrada(d->cfg.arquivoDoRegistro, std::ios::binary);

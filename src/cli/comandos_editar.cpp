@@ -196,6 +196,13 @@ int comandoEditar(const Argumentos& argsOriginais) {
         throw std::runtime_error("a pilha montada nao tem registro de desfazer: a escrita nao "
                                  "seria reversivel, e por isso nao e feita");
     }
+    // A tabela de particoes e protegida SEMPRE, com ou sem --particao: sem
+    // isto, `editar disco.img 0 ...` gravava no MBR sem recusa nenhuma, embora
+    // a GUI ja o protegesse. A lista de faixas e a mesma da GUI (camada 2).
+    for (auto& faixa : faixasDoParticionamento(lerTabelaDeParticoes(*pilha.topo),
+                                               pilha.topo->totalDeSetores())) {
+        pilha.desfazer->protegerFaixa(std::move(faixa));
+    }
     // Com --particao, o sistema de arquivos e montado so para que as suas
     // estruturas vitais entrem na tabela de protecao da camada 1.
     if (args.temOpcao("particao") || args.temOpcao("p")) {

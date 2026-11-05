@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 #include "disco/ui/painel.hpp"
 
+#include <filesystem>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -68,23 +69,14 @@ Sessao::~Sessao() {
 namespace {
 
 /// Protecoes que valem para qualquer alvo, antes de o sistema de arquivos
-/// declarar as suas. O setor 0 e a tabela de particoes: um byte errado ali
-/// torna o disco inteiro inacessivel.
+/// declarar as suas. A lista vem da camada 2 e e a MESMA que a CLI aplica no
+/// `editar`: as duas portas de escrita protegem exatamente o mesmo.
 void protegerEstruturasDeParticionamento(RegistroDeDesfazer* desfazer,
                                          const TabelaDeParticoes& tabela,
                                          std::uint64_t totalDeSetores) {
     if (desfazer == nullptr) return;
-
-    desfazer->protegerFaixa({0, 1, "MBR / setor de particionamento", true, false, });
-
-    if (tabela.gpt) {
-        desfazer->protegerFaixa({1, 1, "cabecalho GPT primario", true, false});
-        // O vetor de entradas costuma ocupar 32 setores a partir do LBA 2.
-        desfazer->protegerFaixa({2, 32, "entradas de particao da GPT", true, false});
-        if (totalDeSetores > 33) {
-            desfazer->protegerFaixa(
-                {totalDeSetores - 33, 33, "copia de seguranca da GPT", true, false});
-        }
+    for (auto& faixa : faixasDoParticionamento(tabela, totalDeSetores)) {
+        desfazer->protegerFaixa(std::move(faixa));
     }
 }
 
@@ -97,7 +89,15 @@ void Sessao::abrirImagem(const std::string& caminho, bool permitirEscrita) {
     d->tarefas.aguardarTodas();
 
     auto meio = disco::abrirImagem(caminho, permitirEscrita);
-    auto pilha = montarPilha(std::move(meio));
+    // O registro de desfazer vai para o MESMO arquivo que a CLI usa,
+    // "<imagem>.desfazer.txt": uma edicao feita por uma porta pode ser desfeita
+    // pela outra, e o journal sobrevive ao fechamento da janela.
+    RegistroDeDesfazer::Config configDeDesfazer;
+    configDeDesfazer.arquivoDoRegistro = caminho + ".desfazer.txt";
+    auto pilha = montarPilha(std::move(meio), {}, {}, configDeDesfazer);
+    if (pilha.desfazer != nullptr && std::filesystem::exists(configDeDesfazer.arquivoDoRegistro)) {
+        pilha.desfazer->carregarRegistro();
+    }
     auto tabela = lerTabelaDeParticoes(*pilha.topo);
     protegerEstruturasDeParticionamento(pilha.desfazer, tabela,
                                         pilha.topo->totalDeSetores());

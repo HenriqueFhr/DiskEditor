@@ -101,9 +101,10 @@ private:
 /// esquema `vazio`/`cheio` + `mutex` dos slides, com os tres sincronizadores
 /// visiveis para a tela.
 ///
-/// No programa, os produtores sao os leitores de setores e os consumidores sao
-/// os decodificadores de estrutura (registro MFT, entrada de diretorio). Com
-/// `capacidade` pequena o gargalo aparece medido.
+/// O papel pensado para ela no programa e o de leitores de setores (produtores)
+/// alimentando decodificadores de estrutura (consumidores), mas HOJE ela so e
+/// exercitada em tests/teste_tarefas.cpp, que mede o gargalo com `capacidade`
+/// pequena. Nenhum comando nem painel a usa ainda.
 template <typename T>
 class FilaLimitada {
 public:
