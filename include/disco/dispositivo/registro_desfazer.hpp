@@ -161,4 +161,10 @@ struct PilhaDeDispositivos {
     EscalonadorDeIO::Config configDeEscalonamento = {},
     RegistroDeDesfazer::Config configDeDesfazer = {});
 
+/// Arquivo padrao do registro de desfazer de um alvo, o mesmo na CLI e na GUI.
+/// Imagem: "<imagem>.desfazer.txt", ao lado dela. Disco fisico
+/// ("\\.\PhysicalDrive2"): "PhysicalDrive2.desfazer.txt" na pasta atual, porque
+/// o nome do dispositivo + sufixo nao e um caminho de arquivo valido.
+[[nodiscard]] std::string caminhoPadraoDoRegistro(const std::string& alvo);
+
 }  // namespace disco

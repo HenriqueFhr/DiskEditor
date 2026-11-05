@@ -833,6 +833,32 @@ int main() {
         CONFERE(pilha.meio->ler(8, 1) == setorPadrao(8));
     }
 
+    // ------------------------------------------- write-ahead: registro primeiro
+    // Antes desta regra, o setor era gravado e SO DEPOIS o registro ia para o
+    // arquivo. Num disco fisico o caminho padrao era "\\.\PhysicalDriveN.
+    // desfazer.txt", que nao e arquivo: a gravacao do registro falhava e o disco
+    // ficava alterado sem nada que o desfizesse.
+    PROVA("registro impossivel de gravar impede a escrita e o disco fica intacto") {
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_19.img");
+        auto meio = disco::abrirImagem(caminho, true);
+        const auto registro = (std::filesystem::path(caminho).parent_path() /
+                               "diskeditor_pasta_que_nao_existe" / "x.desfazer.txt")
+                                  .string();
+        disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+
+        CONFERE_LANCA(escrever(reg, 4, 1, setorAlteradoEm(4, {0, 1})),
+                      disco::ErroDeDispositivo);
+        CONFERE(meio->ler(4, 1) == setorPadrao(4));
+        CONFERE_IGUAL(reg.quantidadeDeAnotacoes(), std::size_t{0});
+    }
+
+    PROVA("o caminho padrao do registro de um disco fisico e um arquivo valido") {
+        CONFERE_IGUAL(disco::caminhoPadraoDoRegistro("teste.img"),
+                      std::string("teste.img.desfazer.txt"));
+        CONFERE_IGUAL(disco::caminhoPadraoDoRegistro("\\\\.\\PhysicalDrive2"),
+                      std::string("PhysicalDrive2.desfazer.txt"));
+    }
+
     PROVA("montarPilha sem meio lanca ErroDeDispositivo") {
         CONFERE_LANCA(disco::montarPilha(nullptr), disco::ErroDeDispositivo);
     }
