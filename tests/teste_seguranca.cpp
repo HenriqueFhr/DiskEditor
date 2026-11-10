@@ -378,7 +378,10 @@ int main() {
                 CONFERE_IGUAL(lista.front().tamanhoAlocadoEmBytes,
                               static_cast<std::uint64_t>(a + kN - inicio) * bpc);
             }
-            CONFERE(s < 3.0);
+            // Antes da correcao: 203 s; depois: 0,05 s. O teto de 30 s separa os
+            // dois com folga mesmo com a maquina carregada (ctest -j, builds de
+            // outros agentes), sem virar teste intermitente.
+            CONFERE(s < 30.0);
         }
     }
 
