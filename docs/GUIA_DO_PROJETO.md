@@ -52,7 +52,7 @@ isolados: eles são **a infraestrutura que o programa usa**.
 |---|---|
 | Linguagem / UI | C++20, interface gráfica de painéis sobre Win32 + OpenGL 3, ligação estática |
 | Executáveis | `disco-cli.exe` (27 comandos) e `diskeditor.exe` (13 painéis) |
-| Testes | 356 casos em 17 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
+| Testes | 360 casos em 17 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
 | Base didática | 115 tópicos em 17 unidades: 105 dos slides e 10 de extensão declarada |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes |
 
@@ -1172,16 +1172,16 @@ Contagem por executável, conferida em 10/11/2026 no commit `317f99a`
 | `teste_tarefas` | 18 | | `teste_gpt` | 23 |
 | `teste_travas` | 37 | | `teste_fat32` | 27 |
 | `teste_banqueiro` | 17 | | `teste_ntfs` | 44 |
-| `teste_escalonador_cpu` | 28 | | `teste_ext4` | 14 |
+| `teste_escalonador_cpu` | 28 | | `teste_ext4` | 15 |
 | `teste_eventos` | 40 | | `teste_rpi` | 14 |
 | `teste_cache` | 14 | | `teste_seguranca` | 10 |
 | `teste_escalonador` | 12 | | `teste_fuzz` | 3 |
-| `teste_desfazer` | 32 | | **Total** | **356** |
+| `teste_desfazer` | 35 | | **Total** | **360** |
 
 O `teste_fuzz` tem 3 casos `PROVA`, mas o do meio percorre 3000 imagens
 mutadas (seção 8.4). Os 17 passaram em 10/11 com `ctest` sequencial. A
 repetição com `ctest -j 8` dez vezes seguidas foi feita em 03/11, sobre os 245
-casos de então, e **não** foi repetida para os 356.
+casos de então, e **não** foi repetida para os 360.
 
 ### 8.2 As fábricas conferem o leitor
 
@@ -1300,8 +1300,8 @@ imagens-base do fuzzer.
 
 | Afirmação | Situação |
 |---|---|
-| 356 casos passam (17 executáveis) | **Verificado** (10/11/2026, `ctest` sequencial) |
-| A suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 356 |
+| 360 casos passam (17 executáveis) | **Verificado** (10/11/2026, `ctest` sequencial, depois da revisão de bugs) |
+| A suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 360 |
 | Imagem FAT32 da fábrica lida pelo leitor (partições, lacuna de 1 MiB, `?EGREDO.TXT`, nome longo, 12 faixas, espaço livre) | **Verificado** em `.img` |
 | Ciclo `editar` → `desfazer` com SHA-256 idêntico | **Verificado** em `.img`. Em 03/11: original `8316AF1D…E853`, editado `F08A0516…C235`, desfeito `8316AF1D…E853` |
 | Recusa sem `--escrita` (código 2) e na faixa vital (código 3) | **Verificado** em `.img` |

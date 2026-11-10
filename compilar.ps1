@@ -32,7 +32,7 @@ if ($Limpar -and (Test-Path $build)) { Remove-Item $build -Recurse -Force }
 
 if (-not (Test-Path (Join-Path $build 'build.ninja'))) {
     & cmake -S $projeto -B $build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo `
-        -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+        -DCMAKE_CXX_COMPILER=g++
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

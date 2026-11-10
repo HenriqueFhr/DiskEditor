@@ -51,7 +51,7 @@ tópico da ementa ao código e ao comando que o demonstra.
 |---|---|---|
 | Linguagem e interface | C++20; interface gráfica de painéis sobre Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
 | Executáveis | `disco-cli.exe` (27 comandos) e `diskeditor.exe` (13 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 13 arquivos `src/ui/painel_*.cpp` |
-| Testes | **356 casos em 17 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas | `ctest` (17/17) e a linha `OK  N casos` de cada executável |
+| Testes | **360 casos em 17 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas | `ctest` (17/17) e a linha `OK  N casos` de cada executável |
 | Base didática | 115 tópicos em 17 unidades: 105 dos slides e 10 de extensão declarada | última linha de `disco-cli didatico --ementa` (com a religação dos slides 05, 10 e 17 descrita abaixo) |
 | Avisos de compilação | nenhum aviso do compilador (só um aviso do CMake na configuração) | log da compilação |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
@@ -1038,16 +1038,16 @@ Contagem conferida em 10/11, no commit `7dc4fee`, rodando cada executável:
 | `teste_eventos` | 40 | vetor de eventos: exceção × interrupção, máscara, prioridade, escrita interrompível |
 | `teste_cache` | 14 | seis políticas de substituição, ETP, métricas |
 | `teste_escalonador` | 12 | escalonamento de E/S |
-| `teste_desfazer` | 32 | journal, faixas protegidas, write-ahead |
+| `teste_desfazer` | 35 | journal, faixas protegidas, write-ahead, conferência antes de desfazer |
 | `teste_mbr` | 15 | MBR e cadeia estendida |
 | `teste_gpt` | 23 | dois CRC32, cópia de segurança |
 | `teste_fat32` | 27 | FAT32 e a fábrica de imagem |
 | `teste_ntfs` | 44 | fixup, MFT, atributos, data runs, `$I30`, `$Bitmap` |
-| `teste_ext4` | 14 | superbloco ext2/3/4, contra um superbloco real do `mke2fs` |
+| `teste_ext4` | 15 | superbloco ext2/3/4, contra um superbloco real do `mke2fs` |
 | `teste_rpi` | 14 | imagem do cartão SD do Raspberry Pi, lida pelos leitores do projeto |
 | `teste_seguranca` | 10 | os defeitos da revisão "a imagem é maliciosa" (seção 4.5) |
 | `teste_fuzz` | 3 | imagens-base íntegras; 3000 imagens mutadas; mutações desfeitas |
-| **Total** | **356** | `ctest`: 17 de 17 passaram |
+| **Total** | **360** | `ctest`: 17 de 17 passaram |
 
 O `teste_fuzz` conta 3 casos `PROVA`, mas o do meio percorre 3000 imagens
 mutadas; ele não foi contado como 3000.
@@ -1058,7 +1058,7 @@ Os documentos anteriores citam 240 e 245 casos: eram as contagens de 30/10 e
 de eventos. Nesta
 conferência a suíte foi rodada uma vez, em sequência; a repetição com
 `ctest -j 8` dez vezes seguidas foi feita em 03/11, sobre os 245 casos de
-então, e não foi repetida para os 356.
+então, e não foi repetida para os 360.
 
 ### 5.2 As fábricas conferem o leitor
 
@@ -1102,8 +1102,8 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 
 | Afirmação | Situação |
 |---|---|
-| 356 casos passam no `master` (`7dc4fee`) | **Verificado** em 10/11, `ctest` sequencial |
-| Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 356 |
+| 360 casos passam no `master` (`41f773e`) | **Verificado** em 10/11, `ctest` sequencial |
+| Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 360 |
 | Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** em 10/11; a execução de 80 000 casos é do autor da revisão e não foi repetida |
 | Os casos de `teste_seguranca` falhavam antes da correção | **Afirmado no commit `b2ba751`**; não repetido aqui |
 | Imagem do cartão SD do Raspberry Pi: partições em LBA 16384 (8 MiB) e 8192 (`--alinhamento=4`), PARTUUID coerente com o `cmdline.txt`, superbloco com crc32c conferindo | **Verificado** na CLI, 10/11 |

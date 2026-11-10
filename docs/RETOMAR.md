@@ -35,7 +35,7 @@ Conferido no `master`, commit `317f99a`, compilado numa *worktree* separada
 
 ## 2. O que está pronto e verificado
 
-**356 casos de teste em 17 executáveis, todos passando** (`ctest`
+**360 casos de teste em 17 executáveis, todos passando** (`ctest`
 sequencial, 10/11), **zero avisos de compilação**, 27 comandos na CLI, 13
 painéis na GUI e 115 tópicos no modo didático (105 dos slides, 10 de extensão).
 
@@ -49,12 +49,12 @@ painéis na GUI e 115 tópicos no modo didático (105 dos slides, 10 de extensã
 | 0, 1, 3 | vetor de eventos: exceção × interrupção, máscara, prioridade, escrita interrompível, sondas | 40 |
 | 1 | cache: 6 políticas de substituição, ETP, métricas | 14 |
 | 1 | escalonador de E/S: 9 políticas, turnaround, deslocamento do cabeçote | 12 |
-| 1 | registro de desfazer (write-ahead) e faixas protegidas | 32 |
+| 1 | registro de desfazer (write-ahead) e faixas protegidas | 35 |
 | 2 | MBR com cadeia estendida | 15 |
 | 2 | GPT: dois CRC32, cópia de segurança, faixas protegidas | 23 |
 | 3 | FAT32 completo + fábrica de imagem byte a byte | 27 |
 | 3 | NTFS: fixup, MFT, atributos, data runs, índices `$I30`, `$Bitmap` | 44 |
-| 3 | superbloco ext4, contra um superbloco real do `mke2fs` | 14 |
+| 3 | superbloco ext4, contra um superbloco real do `mke2fs` | 15 |
 | 3 | imagem do cartão SD do Raspberry Pi | 14 |
 | — | segurança: um caso por defeito da revisão "a imagem é maliciosa" | 10 |
 | — | fuzz: 3 casos, o do meio com 3000 imagens mutadas | 3 |

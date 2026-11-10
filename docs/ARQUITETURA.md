@@ -230,9 +230,9 @@ e o seu próprio `teste_*` desde o primeiro dia, e `disco-cli` e `diskeditor`
 só linkaram quando todos os módulos ficaram prontos. Esse marco foi atingido em
 30/10/2026 (commit `e396704`). Em 10/11/2026, no commit `317f99a`, os dois
 executáveis linkam sem aviso de compilação e os 17 executáveis de teste
-passam, com 356 casos: bytes 8, tarefas 18, travas 37, banqueiro 17,
-escalonador de CPU 28, eventos 40, cache 14, escalonador 12, desfazer 32,
-MBR 15, GPT 23, FAT32 27, NTFS 44, ext4 14, Raspberry Pi 14, segurança 10 e
+passam, com 360 casos: bytes 8, tarefas 18, travas 37, banqueiro 17,
+escalonador de CPU 28, eventos 40, cache 14, escalonador 12, desfazer 35,
+MBR 15, GPT 23, FAT32 27, NTFS 44, ext4 15, Raspberry Pi 14, segurança 10 e
 fuzz 3 (o terceiro caso do fuzz percorre 3000 imagens mutadas).
 
 Trabalhando em paralelo, use `-Pasta build-<seumodulo>`: duas invocações do

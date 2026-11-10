@@ -15,7 +15,7 @@ Explicação de fundo para cada tópico: `docs/GUIA_DO_PROJETO.md`.
 
 ```powershell
 cd C:\Users\henri\Documents\diskeditor
-.\compilar.ps1 -Testar                        # 17 executáveis OK, 356 casos
+.\compilar.ps1 -Testar                        # 17 executáveis OK, 360 casos
 mkdir C:\Users\henri\demo -Force; cd C:\Users\henri\demo
 Remove-Item demo.img, demo.img.desfazer.txt, rpi.img -ErrorAction SilentlyContinue
 $C = "C:\Users\henri\Documents\diskeditor\build\disco-cli.exe"
@@ -96,7 +96,7 @@ reserva para perguntas.
   desfazer **é** um journal, e o deadlock acontece entre recursos reais do
   programa."
 - "Os números: C++20, sem biblioteca além da de interface gráfica, dois executáveis estáticos,
-  27 comandos e 356 casos de teste."
+  27 comandos e 360 casos de teste."
 
 ---
 
@@ -562,7 +562,7 @@ soma de verificacao ........ confere (crc32c)
     leitura é recusada, em vez de devolver bytes errados."
 - "**Como sei que o leitor está certo sem o disco real?** Fabrico FAT32 e NTFS
   byte a byte, com casos difíceis: fixup, data run com deslocamento negativo,
-  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 356
+  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 360
   casos. Para o ext4, comparo com um superbloco gravado pelo `mke2fs` real. E
   um fuzzer muta as estruturas para provar que bytes forjados são recusados,
   e não derrubam o programa: ele achou nove defeitos, todos corrigidos."
@@ -600,7 +600,7 @@ cd C:\Users\henri\Documents\diskeditor
 Get-ChildItem build\teste_*.exe | ForEach-Object { & $_.FullName | Select-Object -Last 1 }
 ```
 
-Saída esperada: dezessete linhas `OK  N casos`, somando 356.
+Saída esperada: dezessete linhas `OK  N casos`, somando 360.
 
 ---
 
