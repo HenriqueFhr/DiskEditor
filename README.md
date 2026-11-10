@@ -25,7 +25,7 @@ Universidade Regional de Blumenau — FURB · Prof. Danton Cavalcanti Franco Jun
   substituição, escalonamento de E/S, processos e tarefas, produtor/consumidor,
   deadlock e banqueiro — medindo os números em vez de apenas descrevê-los.
 
-Nenhuma biblioteca externa além do Dear ImGui. Nenhuma ferramenta de terceiros é
+Nenhuma biblioteca externa além da biblioteca de interface gráfica. Nenhuma ferramenta de terceiros é
 invocada: até a imagem de teste é construída byte a byte pelo próprio projeto.
 
 ## Compilar
@@ -156,10 +156,10 @@ src/particao/      camada 2  MBR, GPT
 src/arquivos/      camada 3  FAT32, NTFS
 src/didatico/      base que liga conceito do slide ↔ estrutura real ↔ medida
 src/cli/           camada 4  linha de comando
-src/ui/            camada 4  interface gráfica (Dear ImGui)
+src/ui/            camada 4  interface gráfica
 tests/             240 casos de teste
 docs/              ARQUITETURA.md (o contrato) e ementa/ (os 17 slides mapeados)
-external/imgui/    única dependência externa
+external/          única dependência externa (interface gráfica)
 ```
 
 A arquitetura, as regras e a divisão em camadas estão em

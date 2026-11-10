@@ -95,7 +95,7 @@ reserva para perguntas.
   memória virtual, o escalonador de E/S **é** a fila de prontos, o registro de
   desfazer **é** um journal, e o deadlock acontece entre recursos reais do
   programa."
-- "Os números: C++20, sem biblioteca além do ImGui, dois executáveis estáticos,
+- "Os números: C++20, sem biblioteca além da de interface gráfica, dois executáveis estáticos,
   27 comandos e 356 casos de teste."
 
 ---
@@ -501,7 +501,7 @@ preço é uma obrigação de projeto."
   bootavel" aparece nos primeiros bytes);
 - os painéis de cache e de tarefas.
 
-**O que falar:** "São treze painéis ancoráveis no modelo do ImHex. A navegação
+**O que falar:** "São treze painéis ancoráveis. A navegação
 não sabe se o volume é FAT32 ou NTFS: só chama a interface comum. A janela
 abriu em somente leitura."
 

@@ -12,8 +12,8 @@ Conferido no `master`, commit `317f99a`, compilado numa *worktree* separada
 
 - **C++20**, GCC 14 portátil em `C:\Users\henri\devtools` (não instalado no
   sistema; para remover, apagar a pasta). Compila com `.\compilar.ps1`.
-- **Dear ImGui 1.92.9b, branch `docking`**, em `external/imgui` — única
-  dependência externa. Backends Win32 + OpenGL 3, sem GLFW.
+- **Biblioteca de interface vendorizada em `external/`** (versão fixada no
+  `CMakeLists.txt`) — única dependência externa. Win32 + OpenGL 3, sem GLFW.
 - Ancoragem ligada, multi-viewport desligado.
 - **Ligação estática**: o trabalho é um `.exe` único.
 - Identificadores e comentários em **português**; sem acentuação dentro de

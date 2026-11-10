@@ -2,7 +2,7 @@
 // ---------------------------------------------------------------------------
 // disco/ui/painel.hpp  -  CAMADA 4
 //
-// A camada de apresentacao, no modelo do ImHex: a janela e so um espaco de
+// A camada de apresentacao: a janela e so um espaco de
 // ancoragem (dock space), e cada funcao do programa e um PAINEL independente
 // que se encaixa nela.
 //
@@ -165,7 +165,7 @@ using PainelPtr = std::unique_ptr<Painel>;
 
 /// Registro de paineis. Cada arquivo de painel se registra na inicializacao,
 /// de modo que acrescentar um painel novo nao exige alterar o aplicativo -
-/// e a ideia de registro de conteudo do ImHex, reduzida ao essencial.
+/// e um registro de conteudo reduzido ao essencial.
 class RegistroDePaineis {
 public:
     static RegistroDePaineis& instancia();

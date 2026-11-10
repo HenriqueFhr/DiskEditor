@@ -6,7 +6,7 @@
 // desenha os paineis que se registraram.
 //
 // Decisao sobre o ImGui: ancoragem (docking) LIGADA, multi-viewport DESLIGADO.
-// A ancoragem e o que da a organizacao de paineis do ImHex. O multi-viewport
+// A ancoragem e o que da a organizacao em paineis. O multi-viewport
 // (arrastar um painel para fora da janela principal, virando janela do sistema
 // operacional) exigiria ganchos de criacao de contexto WGL por janela, e e
 // complexidade sem retorno para o que o trabalho precisa demonstrar.

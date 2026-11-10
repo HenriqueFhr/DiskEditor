@@ -49,12 +49,12 @@ tópico da ementa ao código e ao comando que o demonstra.
 
 | Item | Valor | Como foi conferido |
 |---|---|---|
-| Linguagem e interface | C++20; Dear ImGui 1.92.9b (docking), Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
+| Linguagem e interface | C++20; interface gráfica de painéis sobre Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
 | Executáveis | `disco-cli.exe` (27 comandos) e `diskeditor.exe` (13 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 13 arquivos `src/ui/painel_*.cpp` |
 | Testes | **356 casos em 17 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas | `ctest` (17/17) e a linha `OK  N casos` de cada executável |
 | Base didática | 115 tópicos em 17 unidades: 105 dos slides e 10 de extensão declarada | última linha de `disco-cli didatico --ementa` (com a religação dos slides 05, 10 e 17 descrita abaixo) |
 | Avisos de compilação | nenhum aviso do compilador (só um aviso do CMake na configuração) | log da compilação |
-| Dependência externa | só o ImGui; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
+| Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
 
 **Critérios de avaliação do plano de ensino.** O plano avalia o trabalho por
 "grau de atendimento ao enunciado", "estruturação e eficiência da solução" e
@@ -103,7 +103,7 @@ usuário, e não um núcleo, mas reproduz as três em escala reduzida:
 
 | Abordagem (slide 06) | Definição do slide | Onde aparece no DiskEditor |
 |---|---|---|
-| **Monolítica** | conjunto de rotinas que interagem livremente | O **executável** é monolítico: um `.exe` estático único, em um processo, com todas as camadas ligadas juntas. Não há módulos carregáveis nem plugins (o ImHex, usado como referência, tem plugins em DLL; isso foi deliberadamente não aproveitado, `ARQUITETURA.md` §1). |
+| **Monolítica** | conjunto de rotinas que interagem livremente | O **executável** é monolítico: um `.exe` estático único, em um processo, com todas as camadas ligadas juntas. Não há módulos carregáveis nem plugins. |
 | **Em camadas** | cada nível só fala com a sua hierarquia; protege as camadas internas e facilita a depuração | A **organização do código**: cinco camadas, cada uma chamando só as de baixo. Dentro da camada 1, a pilha de decoradores é a "máquina de níveis" do slide 01: cada decorador é um `Dispositivo` que envolve outro `Dispositivo` (`src/dispositivo/pilha.cpp`). A montagem entrega às camadas de cima só o `topo` da pilha, e por isso nenhuma escrita escapa do journal. |
 | **Cliente-servidor** | o cliente solicita, o servidor responde; o núcleo faz a comunicação | O `EscalonadorDeIO`: `lerSetores` **não lê**; cria uma `Requisicao`, põe na fila e dorme numa variável de condição própria. Uma **thread servidora** tira a requisição da fila pela política escolhida, faz a E/S e acorda o cliente (`src/dispositivo/escalonador_io.cpp`). |
 
@@ -924,6 +924,20 @@ no código anterior (conferido numa worktree separada) e passa no novo.
 antiga (só essa ordem reconstrói o original quando duas escritas tocaram o
 mesmo setor), recusa se o disco mudou por fora desde a escrita (a menos que se
 use `--forcar`) e confere byte a byte depois de restaurar.
+
+Uma revisão de bugs feita em 10/11 sobre todo o código novo achou e corrigiu
+sete problemas, cada correção com um caso de teste que falha no código
+anterior e passa no novo:
+
+| Problema | Correção |
+|---|---|
+| A conferência "o disco ainda contém o *depois*?" existia só no comando `desfazer` da CLI; a GUI restaurava sem conferir. Como o número `PhysicalDriveN` muda entre conexões, o registro de um pendrive podia ser aplicado a **outro** pendrive | a conferência foi para o próprio `RegistroDeDesfazer::desfazer` (camada 1), para todos os caminhos |
+| Uma escrita que falhava depois do write-ahead deixava no arquivo a anotação de uma escrita que não aconteceu | a anotação é retirada, e o arquivo é apagado se ela era a única |
+| Com o histórico cheio, uma escrita que falhava descartava junto o desfazer de uma escrita real | o descarte só acontece depois de a escrita dar certo |
+| O registro de disco físico ia para a pasta atual (pode não ser gravável) e só reconhecia a grafia `\\.\` | vai para `%LOCALAPPDATA%\DiskEditor`, com qualquer grafia do caminho |
+| Se o disco do sistema não pudesse ser identificado, a escrita era liberada em todos os discos | a escrita em disco físico é recusada (na dúvida, trata-se o disco como o do sistema) |
+| Um superbloco ext4 forjado estourava 64 bits no tamanho total e escondia a incoerência | a conta satura no máximo |
+| `particoes --detalhe` supunha setor de 512 bytes no alinhamento | o número de setores por MiB vem do tamanho do setor |
 
 Ciclo conferido em 10/11 sobre `demo.img`:
 

@@ -50,11 +50,11 @@ isolados: eles são **a infraestrutura que o programa usa**.
 
 | Item | Valor |
 |---|---|
-| Linguagem / UI | C++20, Dear ImGui 1.92.9b (docking), Win32 + OpenGL 3, ligação estática |
+| Linguagem / UI | C++20, interface gráfica de painéis sobre Win32 + OpenGL 3, ligação estática |
 | Executáveis | `disco-cli.exe` (27 comandos) e `diskeditor.exe` (13 painéis) |
 | Testes | 356 casos em 17 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
 | Base didática | 115 tópicos em 17 unidades: 105 dos slides e 10 de extensão declarada |
-| Dependência externa | só o ImGui; FAT32 e NTFS são fabricados byte a byte para os testes |
+| Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes |
 
 **O que falta, sem rodeios.** O programa nunca leu o disco real deste PC (a
 leitura exige administrador) e nunca escreveu em pendrive ou VHD (toda escrita
@@ -685,12 +685,35 @@ prioridade, quantum, SJF, várias servidoras).
 era gravar e depois anotar. Num disco físico o caminho padrão do registro era
 `\\.\PhysicalDriveN.desfazer.txt`, que não é um arquivo: o registro falhava
 **depois** que o disco já tinha mudado, e a edição ficava sem desfazer. Agora,
-se o registro não puder ser salvo, a escrita não acontece (`:301-324`), e o
-registro de um disco físico vai para `PhysicalDriveN.desfazer.txt` na pasta
-atual. É o *write-ahead logging* do journal do NTFS aplicado ao programa.
+se o registro não puder ser salvo, a escrita não acontece
+(`RegistroDeDesfazer::escreverSetores`, passo 4), e o registro de um disco
+físico vai para `%LOCALAPPDATA%\DiskEditor\PhysicalDriveN.desfazer.txt`, em qualquer grafia do caminho
+(`caminhoPadraoDoRegistro`). É o *write-ahead logging* do journal do NTFS
+aplicado ao programa.
 
-**`desfazer`** (`:443-474`) vai direto ao dispositivo de baixo, sem passar pelas
-proteções: restaurar uma faixa vital não pode ser recusado.
+**Revisão de 10/11.** Uma revisão de bugs sobre esse código achou e corrigiu
+quatro problemas, cada um com um caso em `teste_desfazer` que falha no código
+anterior:
+
+- se a gravação falha depois do passo 4, a anotação sai do registro, e o
+  arquivo é apagado se ela era a única (antes, ficava uma anotação de uma
+  escrita que não aconteceu);
+- o limite de anotações só descarta a mais antiga **depois** de a escrita dar
+  certo (antes, uma escrita que falhava levava junto o desfazer de uma escrita
+  real);
+- o registro de disco físico saiu da pasta atual, que pode não ser gravável
+  quando a GUI é aberta por um atalho;
+- **o desfazer confere o disco antes de restaurar** (abaixo).
+
+**`desfazer`** vai direto ao dispositivo de baixo, sem passar pelas
+proteções: restaurar uma faixa vital não pode ser recusado. Mas, antes, confere
+que o disco ainda contém o "depois" da anotação; se não contém, lança
+`EscritaNegada` (salvo com `forcar`, que a CLI expõe como `--forcar`). O
+número `PhysicalDriveN` muda entre conexões: sem essa conferência, o registro
+de um pendrive seria aplicado a outro pendrive que recebesse o mesmo número.
+Quando a releitura do passo 6 diverge, a anotação passa a guardar como
+"depois" o que o disco de fato contém, para que esse desfazer continue
+possível.
 
 **`desfazerTudo`** desfaz da mais recente para a mais antiga (`:476-491`).
 Só essa ordem reconstrói o original quando duas escritas tocaram o mesmo setor.
@@ -1095,7 +1118,7 @@ Depois de gravar, relê o meio **por baixo do cache**. O journal fica em
 
 ### 7.2 GUI (`src/ui/`)
 
-- **Janela:** Win32 + OpenGL 3 + ImGui com docking (`aplicativo.cpp`).
+- **Janela:** Win32 + OpenGL 3 com painéis ancoráveis (`aplicativo.cpp`).
 - **Treze painéis:** dispositivo, partições, navegação, clusters, mapa,
   hexadecimal, cache, escalonador, escalonador de CPU, tarefas, travas, desfazer
   e ajuda. O de CPU (`painel_escalonador_cpu.cpp`) foi **compilado, mas nunca

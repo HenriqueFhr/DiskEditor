@@ -31,8 +31,7 @@ Com isso, a ferramenta deve:
 núcleo faz internamente, mais a infraestrutura de sistema operacional (cache,
 escalonamento, concorrência) que sustenta esse trabalho. Ferramentas
 profissionais do mesmo gênero, na parte de inspeção de disco: WinHex, HxD,
-DMDE; na parte de interface, o ImHex é a referência direta de arquitetura
-(seção 7.1).
+DMDE.
 
 ---
 
@@ -46,7 +45,7 @@ projeto foi reescrito do zero em C++20.**
 | Até 28/10 | A partir de 29/10 | Por quê |
 |---|---|---|
 | Python, um arquivo de ~835 linhas | C++20, dividido em camadas e módulos | A disciplina é sobre o metal: chamadas de sistema de baixo nível (`CreateFileW`, `DeviceIoControl`), threads e travas nativas, alinhamento de memória — tudo isso é abstraído demais em Python para valer como demonstração. Em C++ cada um desses conceitos é uma chamada explícita, sem runtime no meio. |
-| Só linha de comando | Linha de comando **e** interface gráfica de painéis dockáveis (Dear ImGui, no modelo do ImHex) | A navegação por disco e a edição hexadecimal ganham muito com uma interface visual; a CLI continua existindo para testar e demonstrar tudo sem depender de janela. |
+| Só linha de comando | Linha de comando **e** interface gráfica de painéis dockáveis | A navegação por disco e a edição hexadecimal ganham muito com uma interface visual; a CLI continua existindo para testar e demonstrar tudo sem depender de janela. |
 | Sem concorrência real | Threads, semáforos, filas limitadas, cache com faltas de página, escalonador de E/S, detecção de deadlock — como infraestrutura que o programa de fato usa, não como exercício isolado | Varrer um disco de 238 GB, montar o mapa de ocupação ou procurar uma sequência de bytes são trabalhos longos; fazê-los de forma concorrente deixou de ser opcional e passou a ser a única forma de a interface gráfica não travar. Isso também cobre, com código executável, as unidades de processos, escalonamento e concorrência da ementa — que o protótipo em Python não tocava. |
 | Lógica de FAT32/MBR validada e funcionando | A mesma lógica, **reescrita** em C++ — não migrada por tradução automática | A reescrita é deliberada: o protótipo em Python vale como referência de que a lógica (BPB, cadeia de clusters, nomes longos, MBR) está correta, mas o código em si não é reaproveitado. |
 
@@ -275,15 +274,15 @@ realimentada), mas não aparecem nessa linha.
 
 ## 6. O que já existe hoje (31/10/2026)
 
-O projeto tem cerca de 29 mil linhas de C++ (fontes e cabeçalhos, sem o
-ImGui), **240 casos de teste passando** em 11 executáveis e **dois
+O projeto tem cerca de 29 mil linhas de C++ (fontes e cabeçalhos, sem a
+biblioteca de interface), **240 casos de teste passando** em 11 executáveis e **dois
 executáveis funcionando**: `disco-cli.exe`, com 23 comandos, e
 `diskeditor.exe`, a interface gráfica.
 
 | Item | Situação |
 |---|---|
 | Infraestrutura de build: CMake + Ninja, toolchain GCC 14 portátil, ligação estática, `compilar.ps1` | **Pronto** |
-| Dear ImGui 1.92.9b (branch docking) vendorizado, backends Win32 + OpenGL3 | **Pronto** |
+| Biblioteca de interface vendorizada, Win32 + OpenGL3 | **Pronto** |
 | Camada 0: bytes crus (endianness, CRC32, GUID da UEFI, UTF-16, datas) | **Pronto**, 8 casos de teste |
 | Camada 0: gerenciador de tarefas, semáforos, fila limitada | **Pronto**, 18 casos |
 | Camada 0: gerenciador de travas, Coffman, redução de grafo | **Pronto**, 33 casos |
@@ -314,7 +313,7 @@ de os executáveis linkarem.
 ## 7. Arquitetura em camadas
 
 ```
-  Camada 4  APRESENTAÇÃO       src/ui/ (painéis ImGui, dockáveis) · src/cli/ (23 comandos)
+  Camada 4  APRESENTAÇÃO       src/ui/ (painéis dockáveis) · src/cli/ (23 comandos)
                                · src/didatico/ (base de 107 tópicos)        (pronto)
   Camada 3  SISTEMA DE ARQ.    interface SistemaDeArquivos
                                ├─ VolumeFAT32   (pronto)
@@ -351,23 +350,11 @@ níveis" da unidade 1:
   DiscoFisicoWindows   leitura alinhada ao setor
 ```
 
-A descrição completa dessa arquitetura — incluindo o que foi deliberadamente
-aproveitado e descartado do ImHex, a tabela de propriedade de arquivos por
+A descrição completa dessa arquitetura — incluindo a tabela de propriedade de arquivos por
 módulo, e as regras invioláveis de dependência entre camadas — está em
 `docs/ARQUITETURA.md`.
 
-### 7.1 O ImHex como referência de arquitetura, não de código
-
-O ImHex (`Disk/ImHex`) foi estudado como referência de organização. Aproveitado:
-a ideia de `Provider` (fonte de bytes abstrata), de cache sobre um provider, de
-histórico de desfazer, de um gerenciador de tarefas para trabalho longo em
-segundo plano, e o par "painel de interface" / registro de painéis.
-Deliberadamente descartado: plugins em DLL, *pattern language*, barramento de
-eventos, conquistas e localização — características que fazem o ImHex ter
-centenas de milhares de linhas e que não acrescentariam nada ao que a
-disciplina avalia.
-
-### 7.2 Comandos (exemplos com a sintaxe real)
+### 7.1 Comandos (exemplos com a sintaxe real)
 
 A forma é `disco-cli <comando> <alvo> [argumentos] [opções]`; a partição é
 escolhida com `--particao=N`. Os exemplos sobre a imagem funcionam hoje; os

@@ -14,37 +14,18 @@ são a forma normativa das interfaces; este texto explica as decisões.
 | Decisão | Escolha | Por quê |
 |---|---|---|
 | Linguagem | **C++20** | A matéria é sobre o metal. `CreateFileW` sobre `\\.\PhysicalDrive0`, `DeviceIoControl`, `std::thread`/`mutex`/`condition_variable` e leitura alinhada ao setor são chamados direto, sem runtime no meio. |
-| Interface gráfica | **Dear ImGui 1.92.9b (branch `docking`)**, backends Win32 + OpenGL 3 | Painéis dockáveis como no ImHex. Essa combinação de backends não exige GLFW nem biblioteca alguma fora do Windows SDK. |
-| Dependências externas | **somente o ImGui**, vendorizado em `external/imgui` | Nenhum `mkfs`, `dd` ou biblioteca de sistema de arquivos. Tudo o que o programa sabe sobre FAT32, NTFS, MBR e GPT está no código do trabalho. |
+| Interface gráfica | painéis ancoráveis sobre Win32 + OpenGL 3 | A janela não exige biblioteca alguma fora do Windows SDK além da biblioteca de interface vendorizada. |
+| Dependências externas | **somente a biblioteca de interface**, vendorizada em `external/` | Nenhum `mkfs`, `dd` ou biblioteca de sistema de arquivos. Tudo o que o programa sabe sobre FAT32, NTFS, MBR e GPT está no código do trabalho. |
 | Build | CMake 3.25 + Ninja, GCC 14 portátil | Sem instalação no sistema, sem privilégio de administrador para compilar. |
 | Ligação | **estática** (`-static`) | O trabalho é entregue como um `.exe` único, que roda em qualquer Windows. |
 | Idioma do código | **português** nos identificadores do domínio | O valor acadêmico do trabalho está em mostrar que `CacheDeSetores::faltas` *é* a falta de página do slide. Um nome em inglês quebraria esse elo. |
-
-### O que foi aproveitado do ImHex, e o que não foi
-
-O ImHex (em `Disk/ImHex`) foi usado como referência de **arquitetura**, não de
-código. Aproveitado:
-
-| Ideia do ImHex | Onde está aqui |
-|---|---|
-| `Provider` — uma fonte de bytes abstrata | `disco::Dispositivo` |
-| `CachedProvider` — cache envolvendo um provider | `disco::CacheDeSetores` |
-| `undo_redo/` — histórico de alterações | `disco::RegistroDeDesfazer` |
-| `TaskManager` — trabalho longo em segundo plano | `disco::GerenciadorDeTarefas` |
-| `View` + registro de conteúdo | `disco::ui::Painel` + `RegistroDePaineis` |
-| `disk_provider.cpp` — acesso ao disco físico | `src/dispositivo/disco_fisico_windows.cpp` |
-
-**Deliberadamente não aproveitado:** plugins em DLL, *pattern language*, barramento
-de eventos, conquistas, localização, gerenciador de temas e tutoriais. São o que
-faz o ImHex ter centenas de milhares de linhas, e não acrescentariam nada ao que
-a disciplina avalia.
 
 ---
 
 ## 2. As camadas
 
 ```
-  Camada 4  APRESENTAÇÃO     src/ui/ (painéis ImGui) · src/cli/ (comandos)
+  Camada 4  APRESENTAÇÃO     src/ui/ (painéis) · src/cli/ (comandos)
                              ├─ navegação, editor hexadecimal, mapa de clusters
                              └─ painéis de métricas e modo didático
        ─────────────────────── só chama a camada 3 e a 0 ───────────────────────
@@ -284,7 +265,8 @@ iniciar. As regras são aplicadas pela **camada 1**, não pela interface:
    mudar**: se o registro não puder ser salvo, a escrita não acontece (commit
    `c3641ba`; antes, o setor era gravado primeiro, e num disco físico o
    registro falhava depois da escrita). O registro de um disco físico vai para
-   `PhysicalDriveN.desfazer.txt` na pasta atual. É a mesma técnica de
+   `%LOCALAPPDATA%\DiskEditor\PhysicalDriveN.desfazer.txt`. O desfazer confere que o disco
+   ainda contém o "depois" de cada anotação antes de restaurar. É a mesma técnica de
    *journaling* que o programa inspeciona no `$LogFile`.
 5. **Confirmação explícita**, com hexdump de antes e depois.
 6. **Verificação após gravar.** O setor é relido e comparado.
@@ -367,7 +349,7 @@ Resumo de onde cada unidade aparece **em código executável**:
 
 - **Nomes**: classes em `MaiusculaCamelo`, funções e variáveis em
   `minusculaCamelo`, membros privados com sufixo `_`, constantes em
-  `kMaiusculaCamelo`. Domínio em português; API do ImGui e do Windows ficam
+  `kMaiusculaCamelo`. Domínio em português; API de bibliotecas externas e do Windows ficam
   como são.
 - **Comentários explicam *por quê*, não *o quê*.** Em especial: quando um campo
   de estrutura de disco tem comportamento surpreendente (o `0xE5` da FAT, o
