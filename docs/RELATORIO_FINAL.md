@@ -1,0 +1,1034 @@
+# DiskEditor — Relatório Final (rascunho)
+
+**Trabalho Final — Sistemas Operacionais (CMP.185.0.1) — FURB — 2026/2**
+Autor: Henrique Fuhrmann · Prof. Danton Cavalcanti Franco Junior
+
+> **Estado deste rascunho.** Redigido em 10/11/2026 sobre o `master` no commit
+> `dfee2ae` (merge do cartão SD do Raspberry Pi, que vem depois do merge do
+> escalonamento de CPU, `1a18149`). Toda contagem citada aqui foi conferida
+> nesse commit: o código foi compilado numa *worktree* separada, sem as
+> alterações ainda não commitadas da cópia de trabalho, e as saídas citadas
+> foram obtidas rodando o `disco-cli.exe` compilado. As saídas das unidades 1 a
+> 5 foram tiradas no build de `1a18149`; o merge `dfee2ae` só acrescenta
+> arquivos (ext4, Raspberry Pi, dois testes) e dez linhas em `src/cli/alvo.cpp`,
+> sem tocar os módulos dessas unidades. Os blocos marcados **PENDENTE**
+> descrevem o que ainda vai entrar e **não** estão no `master`.
+
+---
+
+## 1. Introdução e objetivo
+
+O DiskEditor é um editor de disco que trabalha **abaixo do sistema de
+arquivos**. Em vez de pedir ao Windows "abra `C:\x.txt`", o programa pede "me
+dê o setor N" e interpreta os bytes por conta própria: MBR, GPT, FAT32 e NTFS.
+Ele também edita setores com proteções (faixas vitais, journal de desfazer,
+releitura após gravar).
+
+O objetivo do trabalho não é só ter um editor de disco. É mostrar que os
+conceitos da disciplina **são a infraestrutura de que o programa precisa**, e
+não exercícios colados ao lado dele:
+
+- o cache de setores **é** a memória virtual: molduras, tabela de páginas,
+  falta de página e substituição (slide 12);
+- o escalonador de E/S **é** uma fila de prontos, com FIFO, SJF, circular,
+  prioridade e múltiplas filas (slide 10);
+- o recorte de partição **é** o par de registradores base e limite (slides 11
+  e 13);
+- o registro de desfazer **é** um journal com escrita antecipada (slide 16);
+- o gerenciador de travas reproduz um impasse real, detecta, previne e corrige
+  (slide 09).
+
+Cada comando de medida termina com um parágrafo que liga o número medido ao
+conceito do slide, e o **modo didático** (`disco-cli didatico`) liga cada
+tópico da ementa ao código e ao comando que o demonstra.
+
+**Números do projeto** (conferidos no commit `dfee2ae`):
+
+| Item | Valor | Como foi conferido |
+|---|---|---|
+| Linguagem e interface | C++20; Dear ImGui 1.92.9b (docking), Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
+| Executáveis | `disco-cli.exe` (26 comandos) e `diskeditor.exe` (13 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 13 arquivos `src/ui/painel_*.cpp` |
+| Testes | **303 casos em 14 executáveis**, todos passando | `ctest` (14/14) e a linha `OK  N casos` de cada executável |
+| Base didática | 107 tópicos em 17 unidades: 99 dos slides e 8 de extensão declarada | última linha de `disco-cli didatico --ementa` |
+| Avisos de compilação | nenhum aviso do compilador (só um aviso do CMake na configuração) | log da compilação |
+| Dependência externa | só o ImGui; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
+
+**Critérios de avaliação do plano de ensino.** O plano avalia o trabalho por
+"grau de atendimento ao enunciado", "estruturação e eficiência da solução" e
+"organização e clareza na apresentação". Este relatório se organiza para
+responder a cada um: a seção 3 percorre as seis unidades do plano (o
+atendimento ao enunciado), a seção 2 descreve a estrutura, e as seções 5 e 6
+dizem o que foi verificado e o que não foi.
+
+---
+
+## 2. Arquitetura em cinco camadas
+
+```
+Camada 4  APRESENTAÇÃO      src/cli (26 comandos) · src/ui (13 painéis) · src/didatico
+Camada 3  SISTEMA DE ARQ.   SistemaDeArquivos ← VolumeFAT32 · VolumeNTFS
+                            + superbloco ext2/3/4 (só leitura do superbloco)
+                            + fábrica do cartão SD do Raspberry Pi
+Camada 2  PARTICIONAMENTO   MBR (com cadeia estendida) · GPT (2 CRC32 + cópia)
+Camada 1  DISPOSITIVO       imagem · disco físico · recorte de volume
+                            + decoradores: RegistroDeDesfazer → CacheDeSetores → EscalonadorDeIO
+Camada 0  NÚCLEO DE APOIO   bytes · GerenciadorDeTarefas · GerenciadorDeTravas ·
+                            Banqueiro · EscalonadorDeCpu
+```
+
+As regras que sustentam essa divisão estão em `docs/ARQUITETURA.md` §3. As
+principais:
+
+1. **Só a camada 1 toca o alvo.** Acima dela só existem `lerSetores` e
+   `escreverSetores`. FAT32 e NTFS não sabem se a origem é um `.img` ou o
+   `\\.\PhysicalDrive0`: é a **independência de dispositivo** da unidade 5.
+2. **Transferência de setores inteiros.** Um pedido desalinhado é resolvido só
+   em `Dispositivo::lerFaixa` e `escreverFaixa`, com leitura-modificação-escrita.
+3. **Nenhuma camada conhece a de baixo pelo tipo concreto.** Por isso
+   navegação, mapa e editor hexadecimal funcionam igual em FAT32 e NTFS.
+4. **Estrutura inválida não lança, relata** (campos `achados`): um disco
+   corrompido também precisa ser inspecionável.
+5. **Nada de trabalho ilimitado no desenho de um painel.** Trabalho
+   proporcional ao tamanho do disco vai para o `GerenciadorDeTarefas`. Essa regra
+   é o motivo de o programa **precisar** de concorrência.
+
+### 2.1 Relação com as estruturas do slide 06
+
+O slide 06 apresenta três abordagens de estrutura de um sistema operacional:
+monolítica, em camadas e cliente-servidor. O DiskEditor é um programa em modo
+usuário, e não um núcleo, mas reproduz as três em escala reduzida:
+
+| Abordagem (slide 06) | Definição do slide | Onde aparece no DiskEditor |
+|---|---|---|
+| **Monolítica** | conjunto de rotinas que interagem livremente | O **executável** é monolítico: um `.exe` estático único, em um processo, com todas as camadas ligadas juntas. Não há módulos carregáveis nem plugins (o ImHex, usado como referência, tem plugins em DLL; isso foi deliberadamente não aproveitado, `ARQUITETURA.md` §1). |
+| **Em camadas** | cada nível só fala com a sua hierarquia; protege as camadas internas e facilita a depuração | A **organização do código**: cinco camadas, cada uma chamando só as de baixo. Dentro da camada 1, a pilha de decoradores é a "máquina de níveis" do slide 01: cada decorador é um `Dispositivo` que envolve outro `Dispositivo` (`src/dispositivo/pilha.cpp`). A montagem entrega às camadas de cima só o `topo` da pilha, e por isso nenhuma escrita escapa do journal. |
+| **Cliente-servidor** | o cliente solicita, o servidor responde; o núcleo faz a comunicação | O `EscalonadorDeIO`: `lerSetores` **não lê**; cria uma `Requisicao`, põe na fila e dorme numa variável de condição própria. Uma **thread servidora** tira a requisição da fila pela política escolhida, faz a E/S e acorda o cliente (`src/dispositivo/escalonador_io.cpp`). |
+
+Ressalva sobre o cliente-servidor: no slide, cliente e servidor são processos
+separados que trocam **mensagens** por intermédio do núcleo. Aqui são threads
+do mesmo processo, que compartilham uma fila protegida por mutex. A forma é a
+do slide (pedido, fila, servidor único dono do meio, resposta); o isolamento
+de falhas entre processos, que é a vantagem principal do modelo, **não** existe.
+
+---
+
+## 3. As seis unidades do plano de ensino
+
+Cada subseção segue o mesmo roteiro: **conceitos da ementa → onde estão no
+código → o que se mede ou demonstra → comando para demonstrar.** Os números de
+slide seguem o padrão `NN p.X` dos documentos do projeto. Os comandos supõem a
+imagem de demonstração criada por:
+
+```
+disco-cli criar-imagem demo.img
+```
+
+Essa imagem tem 64 MiB, MBR, uma partição FAT32 no LBA 2048 e, de propósito,
+um arquivo fragmentado em 12 faixas, um nome longo de 38 caracteres, um
+arquivo apagado (`SEGREDO.TXT`) e dois níveis de subdiretório.
+
+### 3.1 Unidade 1 — Introdução, arquitetura, gerência de processos e interrupções
+
+**Conceitos da ementa.** Princípios e funções do SO, tipos de sistema,
+arquitetura (monolítica, em camadas, cliente-servidor), estados dos processos
+e PCB, operações sobre processos, interrupções. Slides 01 a 08.
+
+**Onde estão no código.**
+
+| Conceito | Código |
+|---|---|
+| Máquina de níveis (01 p.11-16) | pilha de decoradores, `src/dispositivo/pilha.cpp` |
+| Hierarquia de memória, cache (02 p.16-18) | `CacheDeSetores` |
+| Boot e MBR (02 p.25) | os 440 bytes de código de boot, isolados em `TabelaDeParticoes::codigoDeInicializacao` e **exibidos, não desmontados** |
+| Monoprogramação × multiprogramação, 30% × 90% (05 p.4) | `GerenciadorDeTarefas` em modo monotarefa e multitarefa, com a ocupação medida |
+| Instrução privilegiada, modo usuário × kernel, system call (06 p.7-10) | `CreateFileW` sobre `\\.\PhysicalDriveN` devolve `ERROR_ACCESS_DENIED` sem elevação; `processoElevado()` consulta o token |
+| Estruturas do SO (06) | seção 2.1 acima |
+| PCB (07 p.4) | `DescritorDeTarefa`: identificação, pai e filhos, estado, prioridades estática e dinâmica, quantums, preempções, tempos |
+| Estados e transições (07 p.21) | Nova, Pronta, Execução, Espera, Bloqueada, Suspensa, Terminada; transições com os nomes do slide: `dispatch`, `timerunout`, `wakeup` etc. |
+| Operações: FORK/JOIN (08 p.6, 17) | `criarSubtarefa` / `aguardar`; se o filho ainda não foi despachado, o pai o executa na própria thread, para o pool não travar |
+| Região crítica, semáforos, test-and-set (08 p.21; 09 p.3-7) | `Semaforo` (dorme numa variável de condição, sem espera ocupada); `TravaDeGiro` (test-and-set com `std::atomic_flag`, só para comparação); `FilaLimitada` (produtor/consumidor) |
+
+**O que se mede.**
+
+- A **ocupação do pool** em monotarefa × multitarefa, sobre o mesmo trabalho.
+  Medido em 10/11 sobre a imagem de 64 MiB: **16,6% × 41,4%**. O trabalho
+  nessa imagem dura microssegundos e o número oscila muito entre execuções
+  (em 03/11 deu 4,7% × 90,5%). O teste `teste_tarefas` mede sobre uma carga
+  controlada e registrou ~31% × 85-100% nas execuções anteriores. A ordem de
+  grandeza é a do slide; o valor exato não deve ser citado como constante.
+- O **perfil CPU-bound × I/O-bound é medido, não declarado**: a tarefa é
+  I/O-bound se a espera de E/S for pelo menos 50% do seu tempo.
+- O custo da **espera ocupada**: o contador de giros da `TravaDeGiro`. Em
+  03/11 foram 84 067 giros; o número varia com a máquina.
+
+**Comandos.**
+
+```
+disco-cli tarefas demo.img --particao=1 --comparar     PCB, estados, mono x multi
+disco-cli hex \\.\PhysicalDrive0 0 -n 1                 instrução privilegiada (recusa)
+disco-cli discos                                        enumeração sem privilégio
+```
+
+Saída real de 10/11, sem elevação:
+
+```
+erro: nao foi possivel abrir '\\.\PhysicalDrive0': Access is denied. (erro 5)
+  O acesso bruto ao disco e uma operacao privilegiada: execute o programa como administrador.
+```
+
+Perguntar **quais** discos existem não é privilegiado (o disco é aberto com
+acesso zero); **ler** é. `discos` mostrou o SSD de 238,47 GiB, setor lógico 512
+e físico 4096, marcado "disco do sistema (somente leitura)".
+
+**Limitações declaradas no próprio código.** Suspensão, cancelamento e
+preempção das tarefas são **cooperativos**: em modo usuário não há como salvar
+o contexto de uma função C++ em execução. A preempção por quantum faz um
+`yield` real, mas a tarefa volta na mesma thread. `FilaLimitada` e
+`TravaDeGiro` são exercitadas só nos testes; nenhum comando as usa.
+
+> **PENDENTE: vetor de tratadores de eventos e interrupções (slide 05).** Em
+> desenvolvimento no ramo `feat/vetor-interrupcao`, ainda fora do `master`. O
+> que entrará: um vetor de tratadores de eventos com despachante, uma escrita
+> interrompível e sondas, e um comando `eventos` com a demonstração. Até lá,
+> **o `master` não tem nenhuma representação de interrupção**: a leitura do
+> disco físico é síncrona (`ReadFile` sem `OVERLAPPED`), e não há DMA nem E/S
+> assíncrona. Quando o ramo entrar, esta subseção deve ganhar: onde está o
+> vetor no código, o que a demonstração mostra e qual é a distância entre um
+> evento em modo usuário e uma interrupção de hardware.
+
+### 3.2 Unidade 2 — Escalonamento de processos e controle de deadlock
+
+**Conceitos da ementa.** Objetivos e critérios de escalonamento; escalonamento
+preemptivo e não preemptivo; técnicas (FIFO, SJF, circular, prioridades,
+múltiplas filas com e sem realimentação); turnaround e espera; starvation;
+deadlock. Slides 09 e 10.
+
+#### 3.2.1 Escalonamento de CPU de processos
+
+**Onde está.** `include/disco/nucleo/escalonador_cpu.hpp` e
+`src/nucleo/escalonador_cpu.cpp` (camada 0), comando `cpu`
+(`src/cli/comandos_cpu.cpp`) e o painel "Escalonador de CPU"
+(`src/ui/painel_escalonador_cpu.cpp`).
+
+O escalonador recebe uma carga de **processos** (nome, chegada, rajadas de CPU
+intercaladas com rajadas de E/S, prioridade, fila) e decide quem ocupa **um**
+processador. Oito políticas:
+
+| Não preemptivas | Preemptivas |
+|---|---|
+| FIFO, SJF, prioridade não preemptiva | SRTF (SJF preemptivo), circular com quantum, prioridade preemptiva, múltiplas filas, múltiplas filas com realimentação |
+
+**O que é simulado.** O escalonador é uma simulação em tempo discreto
+("unidades de tempo", u.t.), e nenhum processo do Windows é escalonado por
+ele. A escolha é deliberada: é o único modo de o resultado ser determinístico
+e conferível contra a conta feita à mão nos exercícios. As convenções que
+mudam o resultado de um exercício estão fixadas no cabeçalho (ordem de entrada
+na fila num mesmo instante, critério de desempate, "menor número = maior
+prioridade", custo da troca de contexto zero por padrão). Os estados e as
+transições são os do slide 07, com os mesmos nomes do `GerenciadorDeTarefas`.
+
+**O que se mede.** Para cada política: diagrama de Gantt, turnaround, espera e
+resposta por processo e em média, maior espera **contínua** na fila de prontos
+(o indício de starvation), mudanças de contexto, preempções, utilização da CPU
+e throughput.
+
+Saída real de `disco-cli cpu --comparar` (carga `exemplo`, cinco processos de
+rajada única), em 10/11:
+
+```
+  politica               preem. turnaround   espera  resposta espera max trocas  preemp   util. throughput
+  fifo                   nao         17.00    11.40     11.40        22      4       0  100.0%     0.1786
+  sjf                    nao         13.80     8.20      8.20        17      4       0  100.0%     0.1786
+  srtf                   sim         12.20     6.60      4.40        17      5       1  100.0%     0.1786
+  circular               sim         18.60    13.00      6.00        14      8       4  100.0%     0.1786
+  prioridade             nao         14.60     9.00      9.00        20      4       0  100.0%     0.1786
+  prioridade-preemptiva  sim         14.00     8.40      5.00        20      6       2  100.0%     0.1786
+  multiplas-filas        sim         13.20     7.60      4.00        17      7       3  100.0%     0.1786
+  realimentacao          sim         18.60    13.00      6.00        14      7       3  100.0%     0.1786
+```
+
+O que a tabela mostra, e que o slide cobra: o SRTF dá o menor turnaround e a
+menor espera médios; o circular dá a pior média mas a **menor espera máxima**
+(14 contra 22 do FIFO), que é o compromisso do quantum: justiça e resposta em
+troca de mais mudanças de contexto (8 contra 4).
+
+**Starvation e envelhecimento.** A carga `starvation` tem um processo `LOTE`
+de prioridade baixa e uma corrente de processos de prioridade alta chegando a
+cada 3 u.t. Saída real, em 10/11:
+
+```
+cpu --carga=starvation --politica=prioridade
+  |H1 |H2 |H3 |H4 |H5 |H6 |H7 |H8 |H9 |H10 |LOTE |        LOTE: espera 30 u.t. (só roda quando a corrente acaba)
+
+cpu --carga=starvation --politica=prioridade --envelhecimento --intervalo=3
+  |H1 |H2 |H3 |LOTE |H4 |H5 |H6 |H7 |H8 |H9 |H10 |        LOTE: espera  9 u.t.
+```
+
+(Diagramas abreviados; a saída completa tem a escala de tempo e a tabela por
+processo.) Com envelhecimento, a prioridade dinâmica do `LOTE` melhora um ponto
+a cada 3 u.t. na fila, e ele roda no instante 9 em vez de 30. É a prioridade
+dinâmica do slide 10 como remédio para a starvation.
+
+**CPU-bound × I/O-bound.** A carga `cpu-io` tem um processo `CPU` de rajada
+única de 18 u.t. e dois I/O-bound com rajadas curtas de CPU entre esperas de
+E/S. Saída real de `cpu --carga=cpu-io --comparar`, em 10/11 (recorte):
+
+```
+  politica               preem. turnaround   espera  resposta espera max trocas  preemp   util. throughput
+  fifo                   nao         33.33    12.33     12.33        19      8       0   71.4%     0.0714
+  srtf                   sim         25.33     4.33      1.33         3     11       3  100.0%     0.1000
+  circular               sim         30.00     9.00      3.00         5     12       4   88.2%     0.0882
+  realimentacao          sim         28.00     7.00      3.00         5     12       4  100.0%     0.1000
+```
+
+No FIFO o CPU-bound segura a CPU enquanto os I/O-bound poderiam estar fazendo
+E/S, e a utilização cai para 71,4%. As preemptivas deixam o I/O-bound voltar
+logo à E/S e sobrepõem E/S e CPU, levando a utilização a 88-100%. Esse é o
+argumento do slide para favorecer processos I/O-bound.
+
+**Ligação com o programa real: `cpu --medir`.** Com uma imagem, o comando
+executa três tarefas reais do DiskEditor (percorrer a tabela de arquivos, ler
+o primeiro cluster de cada arquivo, calcular o CRC32 de blocos do volume),
+cronometra as rajadas de CPU e de E/S de cada uma com um decorador de
+dispositivo que anota o início e o fim de cada leitura, converte as rajadas em
+u.t. e as reproduz no simulador. O que é medido e o que é simulado é dito na
+saída.
+
+> **Ressalva: a medição é ruidosa.** A tarefa CRC32 foi escrita para ser a
+> CPU-bound, mas nesta máquina não saiu claramente CPU-bound. Em quatro
+> execuções seguidas de `cpu demo.img --medir --particao=1`, em 10/11, a
+> fração de E/S do CRC32 foi 46,9%, 54,5%, 73,3% e 60,1%: classificada como
+> CPU-bound uma vez e como I/O-bound três vezes. A imagem é um arquivo que o
+> Windows mantém no seu próprio cache, e as leituras de 4 MiB custam o mesmo
+> que o cálculo. Há ainda uma distorção de conversão, que a própria saída
+> mostra: uma rajada abaixo de 1 u.t. vira 1 u.t. (a tarefa TABELA mediu 0,09
+> u.t. de CPU e foi simulada com 4). Por isso a demonstração do conceito usa
+> as cargas determinísticas; o `--medir` mostra a ponte com o programa real,
+> não um número estável.
+
+**Testes.** `tests/teste_escalonador_cpu.cpp`, **28 casos**: um ou mais por
+política, as convenções de empate e de chegada simultânea, quantum maior que
+qualquer rajada degenerando em FIFO, starvation sem envelhecimento e o fim
+dela com envelhecimento, custo de troca de contexto, CPU ociosa no Gantt,
+invariantes em todas as políticas e cargas, leitura de carga em texto com erro
+por linha.
+
+**GUI.** O painel "Escalonador de CPU" foi **compilado, mas não aberto na
+tela**. Não há verificação visual dele.
+
+> **PENDENTE: modo didático do slide 10.** Na base didática do `master`, os
+> tópicos do slide 10 (FIFO, SJF, circular e quantum, prioridades, múltiplas
+> filas, turnaround e espera) ainda apontam para `bench --escalonador=todas`,
+> isto é, para o escalonador **de E/S**. A religação desses tópicos ao comando
+> `cpu` e a `escalonador_cpu.hpp`, com os tópicos de preemptivo × não
+> preemptivo e starvation, é a próxima tarefa do módulo didático.
+
+#### 3.2.2 Escalonamento de E/S (as mesmas técnicas, sobre requisições de disco)
+
+**Onde está.** `EscalonadorDeIO`, `src/dispositivo/escalonador_io.cpp`
+(camada 1). Aplica FIFO, SJF, circular, prioridade e múltiplas filas com e sem
+realimentação a **requisições de disco**, e acrescenta SSTF, SCAN e C-SCAN,
+que **não estão nos slides** (extensão declarada). Em E/S o SJF é exato, porque
+o tamanho do pedido em setores é conhecido de antemão.
+
+**O que se mede.** `bench --escalonador=todas` compara as políticas sobre a
+mesma sequência de requisições: deslocamento do cabeçote, turnaround e
+espera. Ressalva que a própria saída faz: os tempos dessa tabela vêm de um
+**modelo de custo declarado** (busca proporcional ao deslocamento,
+transferência proporcional aos setores), e não de cronômetro.
+
+```
+disco-cli bench demo.img --particao=1 --escalonador=todas
+```
+
+#### 3.2.3 Deadlock
+
+**Onde está.** `GerenciadorDeTravas` (`src/nucleo/gerenciador_travas.cpp`) e
+`Banqueiro` (`src/nucleo/banqueiro.cpp`), slide 09 p.11-29.
+
+- **Recursos reais** da edição de um arquivo (volume, tabela de arquivos,
+  índice de diretório, mapa de ocupação, área de dados, registro de desfazer,
+  cache), com o valor do enum servindo de ordem total.
+- **Grafo de alocação** bipartido, com a convenção do slide (seta que sai do
+  recurso = alocado; que chega = pedido). O pedido é registrado **antes** de a
+  tarefa dormir, e por isso o impasse é visível enquanto acontece.
+- **Detecção** em três passos: busca de ciclo em profundidade, **redução de
+  grafo** como no slide e as **quatro condições de Coffman conferidas no
+  estado atual**, não afirmadas.
+- **Prevenção** por ordem total de aquisição: pedir um recurso de ordem menor
+  ou igual à de um já detido lança `OrdemDeTravasViolada` antes de haver
+  espera. Ressalva: o slide 09 p.13 descreve a quarta via como "forçar o uso de
+  um recurso por vez"; a ordem total é **outra técnica** contra a mesma
+  condição (a espera circular), e a saída do comando diz isso.
+- **Correção**: vítima de menor custo, cujas posses são retiradas à força.
+- **Banqueiro**: tabela P/T/M dos exercícios, algoritmo de segurança e
+  sequência segura como prova do veredito.
+
+Saídas reais de 10/11:
+
+```
+disco-cli travas
+  ha impasse ............... SIM
+    1. exclusao mutua ...... SIM
+    2. posse e espera ...... SIM
+    3. nao-preempcao ....... SIM
+    4. espera circular ..... SIM
+  vitima escolhida ......... tarefa 102
+  estado final ............. sem impasse, recursos liberados
+
+disco-cli banqueiro
+  P    recurso              pede   veredito   estado   sequencia segura
+  1    moldura-de-cache     5      CONCEDIDO  seguro   1 -> 2 -> 3
+  2    moldura-de-cache     2      CONCEDIDO  seguro   1 -> 2 -> 3
+  3    moldura-de-cache     2      recusado   NAO SEG. (nenhuma)
+```
+
+O terceiro pedido é recusado com o recurso disponível: é o "caráter
+conservativo" do banqueiro, criticado no slide 09 p.16.
+
+**Comandos.** `disco-cli travas`, `disco-cli travas --prevencao`,
+`disco-cli banqueiro`.
+
+**Testes.** `teste_travas.cpp` (37 casos) e `teste_banqueiro.cpp` (17 casos).
+
+### 3.3 Unidade 3 — Gerenciamento de memória
+
+**Conceitos da ementa.** Memória principal e secundária; alocação contígua;
+paginação, segmentação, memória virtual e swapping; endereço lógico e físico.
+Slides 11 a 13.
+
+**Onde estão no código.**
+
+| Conceito | Código |
+|---|---|
+| Registradores base e limite (11 p.18; 13 p.8-10) | `DispositivoDeVolume` (`src/dispositivo/imagem.cpp`): `exigeSetoresValidos` confere o **limite**, a leitura soma a **base**. É por isso que FAT32 e NTFS podem supor que o volume começa no LBA 0. |
+| Endereço lógico → físico (relocação) | `lbaDoCluster`: `LBA = primeiroSetorDeDados + (cluster − 2) × setoresPorCluster` na FAT32 |
+| Fragmentação externa, áreas livres, first/best/worst-fit (11) | lacunas da tabela de partições (setores fora de qualquer partição); `EspacoLivre::segmentosLivres` |
+| Memória virtual (12 p.16-30) | `CacheDeSetores` (`src/dispositivo/cache_setores.cpp`) |
+| Proteção leitura/gravação (13 p.10) | `FaixaProtegida` no `RegistroDeDesfazer` |
+
+**A correspondência do cache com a memória virtual:**
+
+| Slide 12 | Código |
+|---|---|
+| página | bloco de 8 setores (4 KiB) |
+| moldura | `Quadro` |
+| entrada da tabela de páginas | `MolduraDeCache`, com os bits de validade, modificação e referência |
+| falta de página | `faltas` |
+| page in / page out | leitura do bloco / `escritasDeVolta` |
+| working set | `blocosDistintosReferenciados` |
+
+Políticas de substituição: aleatória (semente fixa, para o experimento ser
+repetível), FIFO, LRU, NRU, LFU e segunda chance. A segunda chance **não está
+no slide 12**, que traz aleatória, FIFO, LRU, NRU e LFU.
+
+**O que se mede.** Faltas, acertos e substituições por política sobre a
+mesma sequência de blocos, a curva de faltas por número de molduras e a
+procura da anomalia de Belady no FIFO. Saída real de 10/11 (recorte):
+
+```
+disco-cli bench demo.img --particao=1 --substituicao=todas
+SUBSTITUICAO DE PAGINA - 15 molduras, 31 blocos reutilizados
+  politica         consultas   acertos    faltas  substit.  taxa acerto
+  fifo                   130        11       119       104        8.46%
+  lru                    130        11       119       104        8.46%
+  lfu                    130        12       118       103        9.23%
+  aleatoria              130        15       115       100       11.54%
+  faltas compulsorias (piso de qualquer politica) .. 96
+```
+
+FIFO e LRU empatam porque a sequência percorre os mesmos blocos em ciclo,
+maior que a memória: é o pior caso dos dois, e a aleatória escapa dele. A
+saída do comando explica isso. O teste `teste_cache` (14 casos) tem um caso em
+que FIFO e LRU escolhem vítimas diferentes na mesma sequência.
+
+**Comandos.**
+
+```
+disco-cli bench demo.img --particao=1 --substituicao=todas
+disco-cli bench demo.img --particao=1 --cache=2,4,8,16      curva de faltas, Belady
+disco-cli particoes demo.img                                lacuna = fragmentação externa
+disco-cli mapa demo.img --particao=1
+```
+
+`particoes demo.img`, em 10/11, mostrou a lacuna de 1,00 MiB antes da primeira
+partição, como "espaco fora de qualquer particao (fragmentacao externa do
+meio)".
+
+**O que não está.** Segmentação real, swapping de processos, overlay e
+partições estáticas/dinâmicas de memória não têm contrapartida num programa em
+modo usuário que lê setores; a correspondência é com o cache e o recorte de
+volume, como acima.
+
+### 3.4 Unidade 4 — Gerência de arquivos
+
+**Conceitos da ementa.** Organização de diretórios e arquivos; métodos de
+alocação; espaço livre; armazenamento; proteção e segurança. Slides 14 a 16.
+
+**Onde estão no código.**
+
+| Conceito | Código |
+|---|---|
+| Partição, volume (14 p.23) | camada 2: MBR com cadeia estendida, GPT com dois CRC32 e cópia de segurança |
+| Diretório como tabela de símbolos (14 p.26) | `SistemaDeArquivos::listar` / `localizar`, resolvendo o caminho passo a passo |
+| Alocação contígua, encadeada, indexada (15 p.3-14) | `faixasDe`: a cadeia da FAT (encadeada) × os *data runs* do NTFS (indexada por extents) |
+| Espaço livre: bitmap, lista encadeada, tabela de segmentos (15) | `EspacoLivre`, as três representações sobre os mesmos dados |
+| Cache de disco, write-through (15 p.23-24) | `PoliticaDeEscrita` do `CacheDeSetores` |
+| Cluster, slack, FAT12/16/32, FAT1/FAT2, VFAT (16 p.6-20) | `src/arquivos/fat32/`; o tipo de FAT vem da **contagem de clusters**, não da string `BS_FilSysType` |
+| NTFS, journaling, compressão (16 p.21-22) | `src/arquivos/ntfs/`; `RegistroDeDesfazer` como journal do próprio programa |
+
+Detalhes que valem ser explicados na banca:
+
+- **Arquivo apagado na FAT32**: o primeiro byte do nome vira `0xE5`, e o
+  primeiro caractere está perdido; o programa mostra `?EGREDO.TXT`.
+- **Nome longo (VFAT)**: entradas extras com atributo `0x0F`, em UTF-16 e
+  ordem inversa, amarradas à entrada curta por uma soma de verificação.
+- **Cadeia circular**: `cadeiaDe` percorre a FAT com um conjunto de
+  visitados, para um volume corrompido não travar o programa.
+- **NTFS**: o *fixup* dos registros de 1024 bytes (o disco só garante
+  atomicidade de um setor), atributos residentes, *data runs* com
+  deslocamento relativo e com sinal, buracos esparsos, índice `$I30` em árvore
+  B+. MFT, fixup e data runs **não aparecem nos slides**: são o aprofundamento
+  necessário para ler um volume NTFS.
+- **Compressão LZNT1**: um arquivo comprimido é **reconhecido e a leitura
+  recusada**, para nunca devolver bytes errados sem aviso. A descompressão não
+  foi implementada.
+
+**O que se mede.** Faixas de clusters e fragmentação de um arquivo real, o
+desperdício por slack, as três representações do espaço livre, o dono de um
+cluster (a pergunta inversa, que exige varrer a árvore inteira).
+
+**Comandos.**
+
+```
+disco-cli ls demo.img \ --particao=1 --apagados
+disco-cli clusters demo.img "\RELATORI.TXT" --particao=1     12 faixas
+disco-cli alocacao demo.img "\RELATORI.TXT" --particao=1
+disco-cli slack demo.img "\LEIAME.TXT" --particao=1
+disco-cli livres demo.img --particao=1
+disco-cli dono demo.img 49 --particao=1
+disco-cli volume demo.img --particao=1
+```
+
+**Testes.** `teste_mbr` (15), `teste_gpt` (23), `teste_fat32` (27),
+`teste_ntfs` (44), `teste_desfazer` (32).
+
+**Ressalva.** NTFS e GPT só foram lidos sobre estruturas **fabricadas pelo
+próprio projeto** (seção 5.2). Nenhum volume NTFS real foi lido.
+
+### 3.5 Unidade 5 — Gerência de dispositivos
+
+**Conceitos da ementa.** Device drivers; dispositivos de E/S; independência de
+dispositivo; buffering; escalonamento de disco.
+
+**Onde estão no código.**
+
+| Conceito | Código |
+|---|---|
+| Independência de dispositivo | a interface `Dispositivo` (`include/disco/dispositivo/dispositivo.hpp`): acima da camada 1 só há `lerSetores` e `escreverSetores` |
+| Driver e acesso ao dispositivo | `src/dispositivo/disco_fisico_windows.cpp`: `CreateFileW` sobre `\\.\PhysicalDriveN`, geometria por `DeviceIoControl` (`IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`, `IOCTL_STORAGE_QUERY_PROPERTY`, que dá o setor físico de 4096 bytes) |
+| Transferência alinhada ao setor | `Dispositivo::lerFaixa` / `escreverFaixa`, o único lugar que trata alinhamento |
+| Buffering (05 p.20) | leitura em blocos de vários setores e o cache de setores como buffer |
+| Escalonamento de disco (extensão) | `EscalonadorDeIO` com SSTF, SCAN e C-SCAN sobre a posição do cabeçote |
+
+O programa não é um driver: roda inteiramente em modo usuário e faz em espaço
+de usuário o trabalho que o driver de sistema de arquivos faz no núcleo. O
+acesso ao disco continua passando pelo driver do Windows; o programa só pula a
+camada de sistema de arquivos.
+
+**O que se mede.** Em `tarefas --comparar`, o cache e o escalonador de E/S
+relatam o que aconteceu durante uma varredura real. Saída de 10/11 (recorte):
+
+```
+  taxa de acerto ........... 55.17%
+  conjunto de trabalho ..... 13 blocos distintos (1024 molduras)
+ESCALONADOR DE E/S durante o trabalho
+  requisicoes .............. 13
+  deslocamento do cabecote . 4064 LBA (312.6 por requisicao)
+```
+
+**Comandos.**
+
+```
+disco-cli info demo.img
+disco-cli hex demo.img 2048 -n 1            setor de boot da FAT32, pela pilha
+disco-cli discos
+disco-cli bench demo.img --particao=1 --escalonador=todas
+```
+
+**O que não está.** A leitura do disco físico é **síncrona**: `ReadFile` sem
+`OVERLAPPED`, num laço que insiste até completar. Não há E/S assíncrona nem
+DMA no programa. A leitura de setores do disco físico **nunca** foi feita com
+elevação (seção 5.4).
+
+### 3.6 Unidade 6 — Sistemas embarcados
+
+**Conceitos da ementa.** Características de sistemas embarcados; firmware;
+restrição de recursos; armazenamento em cartão SD e flash. Slide 17.
+
+**Onde estão no código.**
+
+| Conceito | Código |
+|---|---|
+| Cartão SD de um sistema embarcado (slide 17) | fábrica da imagem do Raspberry Pi OS: `include/disco/arquivos/raspberry.hpp`, `src/arquivos/raspberry/fabrica_rpi.cpp`; comando `imagem-rpi` (`src/cli/comandos_rpi.cpp`) |
+| Sistema de arquivos do rootfs | superbloco ext2/3/4: `include/disco/arquivos/ext4.hpp`, `src/arquivos/ext4/superbloco.cpp`; comando `superbloco` |
+| Alinhamento de partição em flash | `Particao::alinhadaEm`; o relatório de alinhamento de `particoes`; o `--alinhamento` da fábrica |
+| Firmware, UEFI (extensão) | a GPT e a partição EFI System; a do próprio PC exige administrador e **não foi lida** |
+| Restrição de recursos | `mapa` com cache reduzido (`--cache=4`), na base didática |
+| Bare metal, acesso direto ao dispositivo | `hex` sobre setores crus |
+| Wear leveling | **sem comando**: é feito pelo controlador do cartão (FTL), invisível para quem lê setores; explicado na saída de `imagem-rpi` |
+
+**O cartão SD sem hardware.** O projeto não tem um Raspberry Pi. Em vez de
+ler um cartão, `imagem-rpi` **gera**, byte a byte e pela camada 1, uma imagem
+com o *layout* que o gerador oficial das imagens, o **pi-gen**, grava no
+cartão, e o programa a lê com os mesmos leitores que usaria no cartão de
+verdade. O layout foi conferido no código do pi-gen (comentário de
+`raspberry.hpp`):
+
+- **Tabela MBR**, com os 4 primeiros bytes do setor 0 sendo o stub
+  `fa f4 eb fd` (`cli; hlt; jmp $-1`) que o pi-gen grava;
+- **partição 1, `bootfs`**: FAT32 com cluster de 1 setor, tipo `0x0C`;
+- **partição 2, `rootfs`**: ext4 sem as características `64bit` e
+  `huge_file`, tipo `0x83`, como no `mke2fs` do pi-gen.
+
+**Alinhamento: 8 MiB, e não mais 4 MiB.** O início e o tamanho das partições
+são múltiplos do `ALIGN` do pi-gen, que vale **8 MiB desde o commit `f621f9e`
+do pi-gen, de 12/03/2025** ("Align partition start boundaries to 8M": cartões
+maiores têm bloco de apagamento de 8 MiB). Antes disso valia 4 MiB, e a
+`bootfs` começava no LBA 8192, o valor que a documentação do curso cita. A
+fábrica usa 8 MiB por padrão e aceita `--alinhamento=4` para reproduzir as
+imagens anteriores a 2025. Conferido em 10/11:
+
+```
+disco-cli imagem-rpi rpi.img
+particao 1: LBA 16384, 48.00 MiB, tipo 0x0C, FAT32 'bootfs', PARTUUID 5c3a91e4-01
+particao 2: LBA 114688, 16.00 MiB, tipo 0x83, ext4 'rootfs', PARTUUID 5c3a91e4-02
+
+disco-cli imagem-rpi rpi4.img --alinhamento=4
+particao 1: LBA 8192, 48.00 MiB, tipo 0x0C, FAT32 'bootfs', PARTUUID 5c3a91e4-01
+particao 2: LBA 106496, 16.00 MiB, tipo 0x83, ext4 'rootfs', PARTUUID 5c3a91e4-02
+```
+
+`particoes rpi.img` mostra a lacuna de 8,00 MiB (LBA 0 a 16383) antes da
+primeira partição: espaço que existe só para o alinhamento.
+
+**PARTUUID.** O Linux encontra a raiz por `root=PARTUUID=...` no
+`cmdline.txt`. Num disco MBR, o PARTUUID é a **assinatura de disco** do MBR (4
+bytes no offset 440, lidos como inteiro little-endian) em hexadecimal, seguida
+de `-01` ou `-02`; é o mesmo texto que o núcleo do Linux monta ao ler o MBR.
+Na imagem gerada, os bytes no offset 440 são `e4 91 3a 5c` (conferido com
+`od`), a assinatura é `0x5C3A91E4`, e o `cmdline.txt` gravado na `bootfs` é
+coerente com ela:
+
+```
+disco-cli cat rpi.img \cmdline.txt --particao=1
+console=serial0,115200 console=tty1 root=PARTUUID=5c3a91e4-02 rootfstype=ext4 fsck.repair=yes rootwait
+```
+
+**O superbloco ext4.** O ext4 é lido **só no superbloco**: o programa
+identifica o sistema de arquivos, decodifica os campos e confere a soma
+crc32c, mas não percorre diretórios, não lê i-nodes e não segue extents. Por
+isso o ext4 **não** implementa `SistemaDeArquivos`, e `ls` numa partição ext
+recusa com uma mensagem que aponta o comando `superbloco`. Três
+particularidades da estrutura, que a saída explica campo a campo:
+
+- o superbloco fica no **byte 1024** do volume, qualquer que seja o bloco;
+- o tamanho do bloco não é gravado, grava-se o **expoente**:
+  `bloco = 2^(10 + s_log_block_size)`;
+- as características vêm em **três máscaras** com semânticas diferentes:
+  `compat` (pode ignorar), `incompat` (quem não conhece não pode montar) e
+  `ro_compat` (quem não conhece só monta para leitura). É assim que o formato
+  evolui sem quebrar leitores antigos, e é o que separa ext2, ext3 e ext4, que
+  têm o mesmo número mágico `0xEF53`.
+
+Saída real de 10/11 (recorte):
+
+```
+disco-cli superbloco rpi.img --particao=2
+sistema de arquivos ........ ext4 (pelas caracteristicas; 0xEF53 e comum a ext2/3/4)
+rotulo ..................... rootfs
+tamanho .................... 16.00 MiB em 4096 blocos de 4096 bytes
+soma de verificacao ........ confere (crc32c)
+s_log_block_size       0x0018    4  2            bloco = 2^(10 + 2) = 4096 bytes; grava-se o expoente, nao o tamanho
+s_feature_compat       0x005C    4  0x0000003C   compat: pode ser ignorada por quem nao conhece
+s_feature_incompat     0x0060    4  0x00000242   incompat: quem nao conhece NAO pode montar
+s_feature_ro_compat    0x0064    4  0x00000463   ro_compat: quem nao conhece so monta para leitura
+```
+
+**Ligação com o slide 17**, que a saída de `imagem-rpi` também faz:
+
+- **Firmware e boot:** no Pi 4 quem lê o cartão primeiro é a **GPU**, e não a
+  CPU: o carregador da EEPROM acha a partição FAT32, a GPU executa o
+  `start4.elf`, lê o `config.txt`, carrega o `.dtb` e o `kernel8.img` e só
+  então libera a CPU ARM. Por isso a partição de boot é FAT32: é simples o
+  bastante para caber num firmware.
+- **Alinhamento em flash e write amplification:** a flash apaga em blocos
+  grandes. Numa partição desalinhada, blocos do sistema de arquivos
+  atravessam a fronteira entre dois blocos de apagamento, e uma escrita neles
+  obriga o controlador a regravar os dois.
+- **Wear leveling:** o LBA que o programa lê não é a célula física. O
+  controlador do cartão (FTL) remapeia blocos lógicos em físicos para
+  espalhar o desgaste, sem que o sistema operacional veja essa tradução: é a
+  indireção endereço lógico → físico da memória virtual, dentro do
+  dispositivo.
+
+**O que é real e o que é fictício**, como a própria saída declara:
+
+- **Real**, conferido no pi-gen: MBR, `bootfs` FAT32 de cluster de 1 setor,
+  `rootfs` ext4 sem `64bit` e sem `huge_file`, alinhamento, PARTUUID.
+- **Fictício**: `start4.elf`, `fixup4.dat`, `kernel8.img` e
+  `bcm2711-rpi-4-b.dtb` são **stubs de texto** que se declaram como tal; os
+  originais são firmware proprietário e não foram copiados. `config.txt` e
+  `cmdline.txt` são plausíveis e coerentes com a imagem.
+- Da partição ext4 **só existe o superbloco**; o resto está zerado. Por isso
+  **a imagem não monta no Linux**.
+
+**Como foi conferido de fora.** O leitor de superbloco foi conferido contra um
+superbloco **real**, gravado pelo `mke2fs` 1.47.0 (e2fsprogs, Ubuntu no WSL)
+com as opções do Raspberry Pi OS; os valores esperados no teste são os que o
+`dumpe2fs -h` imprimiu para o mesmo arquivo, inclusive a soma de verificação
+(`tests/teste_ext4.cpp`). A imagem gerada foi conferida no WSL com `fdisk`,
+`blkid -p` (TYPE=ext4, LABEL=rootfs; vfat LABEL=bootfs; PTUUID=5c3a91e4) e
+`dumpe2fs -h`, segundo a mensagem do commit `7de9e59`. Essas conferências no
+WSL foram feitas por quem desenvolveu a frente e **não foram repetidas** para
+este relatório; o que foi repetido aqui são os comandos do próprio
+`disco-cli`, acima. **A FAT32 gerada não passou por `fsck` externo.**
+
+**Comandos.**
+
+```
+disco-cli imagem-rpi rpi.img                     [--alinhamento=4 para as imagens anteriores a 2025]
+disco-cli particoes rpi.img                      MBR, PARTUUID, lacuna de alinhamento de 8 MiB
+disco-cli ls rpi.img --particao=1                a bootfs, com os nomes longos
+disco-cli cat rpi.img \cmdline.txt --particao=1  root=PARTUUID=...-02
+disco-cli superbloco rpi.img --particao=2        o superbloco ext4 campo a campo
+disco-cli particoes demo.img                     alinhamento a 1 MiB na imagem de demonstração
+```
+
+**Testes.** `teste_rpi.cpp` (14 casos), que confere a imagem gerada pelos
+leitores do próprio projeto, e `teste_ext4.cpp` (14 casos), com o superbloco
+real do `mke2fs`.
+
+> **PENDENTE: modo didático do slide 17.** A base didática do `master` ainda
+> aponta o tópico "Cartão SD como meio de armazenamento" para
+> `particoes \\.\PhysicalDrive1` (um cartão físico que o projeto não tem) e não
+> tem tópico de superbloco ext4. Os tópicos "cartão SD do Raspberry Pi" (GPU
+> lê a FAT32 antes da CPU, PARTUUID, alinhamento e write amplification, wear
+> leveling e FTL) e "superbloco ext4" (máscaras compat, incompat e ro_compat),
+> ligados a `imagem-rpi`, `cat \cmdline.txt` e `superbloco --particao=2`, são
+> a próxima tarefa do módulo didático. O levantamento da ementa
+> (`docs/ementa/topicos-11-17.md`) ainda diz "tipicamente no setor 8192", o
+> valor anterior a 2025, e será corrigido para 16384 na mesma tarefa.
+
+---
+
+## 4. Segurança e proteção
+
+Editar o disco cru pode corromper o sistema de arquivos ou impedir o Windows de
+iniciar. As proteções ficam na **camada 1** e na montagem da pilha, e não na
+interface: assim, a CLI e a GUI aplicam as mesmas regras.
+
+### 4.1 Somente leitura por padrão
+
+Sem `--escrita`, o alvo é aberto somente para leitura e nenhuma camada chega a
+tentar a gravação. Conferido em 10/11:
+
+```
+disco-cli editar demo.img 4098 0 41 42 43
+erro: editar grava no alvo e exige --escrita. ...           código de saída 2
+```
+
+### 4.2 O disco do sistema
+
+`abrirAlvo` (`src/cli/alvo.cpp`) **recusa a escrita no disco do sistema antes
+de abrir**, e a `Sessao` da GUI força o mesmo. O disco do sistema é descoberto
+por `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` sobre o volume da pasta do sistema.
+Além disso, o próprio Windows bloqueia a escrita direta em setores de um
+volume montado, mesmo com administrador.
+
+### 4.3 Faixas vitais
+
+Cada camada declara o que não pode ser escrito, e o `RegistroDeDesfazer`
+recusa a escrita nessas faixas, contando sobreposição parcial:
+
+- **MBR e GPT** (`faixasDoParticionamento`, camada 2): setor 0, cabeçalho GPT,
+  vetor de entradas e cópia de segurança. A mesma lista é aplicada pela GUI e
+  pela CLI, com ou sem `--particao`.
+- **FAT32**: setor de boot, FSInfo, cópia do boot, FAT1 e FAT2.
+- **NTFS**: boot, cópia do boot, `$MFT`, `$MFTMirr`, `$Bitmap` e `$LogFile`.
+
+Esta proteção tem histórico: até 03/11 a CLI **não** protegia a tabela de
+partições, e `editar x.img 0 0 FF --escrita --sim` gravava no MBR e devolvia
+0. O defeito foi encontrado numa conferência entre documentação e código e
+corrigido no commit `2f54c62`. Conferido de novo em 10/11:
+
+```
+disco-cli editar demo.img 0 0 FF --escrita --sim                     código 3 (MBR)
+disco-cli editar demo.img 2048 0 FF --escrita --sim --particao=1     código 3 (boot da FAT32)
+```
+
+### 4.4 Journal com escrita antecipada (write-ahead)
+
+Toda escrita passa por `RegistroDeDesfazer::escreverSetores`, que confere as
+faixas protegidas, lê o conteúdo anterior, pede confirmação, **anota e salva o
+registro**, grava, relê e compara.
+
+A ordem "anota antes de gravar" é recente. Até o commit `c3641ba` (05/11), o
+setor era gravado e **só depois** o registro ia para o arquivo. Num disco
+físico o caminho padrão do registro era `\\.\PhysicalDriveN.desfazer.txt`, que
+não é um arquivo: a gravação do registro falhava **depois** que o disco já
+tinha mudado, e a edição ficava sem desfazer. Agora o registro é salvo antes;
+se não puder ser salvo, a escrita não acontece. É o *write-ahead logging* do
+journal do NTFS, aplicado ao próprio programa. O commit acrescentou dois casos
+a `teste_desfazer`; segundo a mensagem do commit, o caso de write-ahead falha
+no código anterior (conferido numa worktree separada) e passa no novo.
+
+`desfazer` devolve o conteúdo anterior, da escrita mais recente para a mais
+antiga (só essa ordem reconstrói o original quando duas escritas tocaram o
+mesmo setor), recusa se o disco mudou por fora desde a escrita (a menos que se
+use `--forcar`) e confere byte a byte depois de restaurar.
+
+Ciclo conferido em 10/11 sobre `demo.img`:
+
+```
+SHA-256 original ............ 8316af1dba07c981...
+editar demo.img 4098 0 41 42 43 --escrita --sim
+SHA-256 depois de editar .... fc029a6c1966d8cf...
+desfazer demo.img --tudo --escrita --sim
+SHA-256 depois de desfazer .. 8316af1dba07c981...   (idêntico ao original)
+```
+
+Diferenças honestas em relação a um journal de sistema de arquivos: é um
+**undo de setores**, e não um log de transações de metadados com *redo*; e não
+é atômico entre vários setores.
+
+### 4.5 Revisão de segurança: "a imagem é maliciosa"
+
+> **PENDENTE: revisão de segurança dos interpretadores de estrutura.** Em
+> andamento na cópia de trabalho principal, **sem commit** em 10/11: um fuzzer
+> de estruturas (`tests/teste_fuzz.cpp`) e casos de regressão
+> (`tests/teste_seguranca.cpp`), com alterações nos interpretadores de BPB,
+> setor de boot NTFS, data runs, índice, GPT e tabela de partições. A premissa
+> é que o programa interpreta bytes vindos de fora (uma imagem baixada, um
+> pendrive de procedência desconhecida) e, diante de bytes **errados**, deve
+> recusar com mensagem, e nunca cair, travar, pedir memória absurda porque um
+> campo forjado mandou ou deixar escapar exceção que não seja recusa. Quando
+> entrar no `master`, esta subseção deve listar os defeitos encontrados, o
+> campo forjado de cada um e a consequência, e a contagem de casos da seção
+> 5.1 deve ser atualizada. **Nenhum desses casos está contado nos 303 deste
+> relatório.**
+
+---
+
+## 5. Testes e verificação
+
+### 5.1 Sem framework externo
+
+`tests/prova.hpp` define `PROVA("nome") { CONFERE(...) }`. Uma falha não
+interrompe os demais casos; o executável devolve 0 se tudo passou, que é o que
+o `ctest` observa. O arquivo temporário de cada teste leva o PID no nome, para
+`ctest -j` não misturar arquivos. Todo `tests/teste_*.cpp` vira um executável
+de teste automaticamente.
+
+Contagem conferida em 10/11, no commit `dfee2ae`, rodando cada executável:
+
+| Executável | Casos | Módulo |
+|---|---:|---|
+| `teste_bytes` | 8 | endianness, CRC32, GUID, UTF-16, datas |
+| `teste_tarefas` | 18 | PCB, estados, FORK/JOIN, semáforos, produtor/consumidor |
+| `teste_travas` | 37 | grafo de alocação, Coffman, redução, prevenção, correção |
+| `teste_banqueiro` | 17 | tabela P/T/M, estado seguro, sequência segura |
+| `teste_escalonador_cpu` | 28 | escalonamento de CPU de processos |
+| `teste_cache` | 14 | seis políticas de substituição, ETP, métricas |
+| `teste_escalonador` | 12 | escalonamento de E/S |
+| `teste_desfazer` | 32 | journal, faixas protegidas, write-ahead |
+| `teste_mbr` | 15 | MBR e cadeia estendida |
+| `teste_gpt` | 23 | dois CRC32, cópia de segurança |
+| `teste_fat32` | 27 | FAT32 e a fábrica de imagem |
+| `teste_ntfs` | 44 | fixup, MFT, atributos, data runs, `$I30`, `$Bitmap` |
+| `teste_ext4` | 14 | superbloco ext2/3/4, contra um superbloco real do `mke2fs` |
+| `teste_rpi` | 14 | imagem do cartão SD do Raspberry Pi, lida pelos leitores do projeto |
+| **Total** | **303** | `ctest`: 14 de 14 passaram |
+
+Os documentos anteriores citam 240 e 245 casos: eram as contagens de 30/10 e
+03/11, antes dos dois casos de write-ahead, dos 28 do escalonador de CPU e dos
+28 do ext4 e do Raspberry Pi. Nesta conferência a suíte foi rodada uma vez, em
+sequência; a repetição com `ctest -j 8` dez vezes seguidas foi feita em 03/11,
+sobre os 245 casos de então, e não foi repetida para os 303.
+
+### 5.2 As fábricas conferem o leitor
+
+A imagem FAT32 e o volume NTFS dos testes são **escritos byte a byte** pelo
+próprio projeto e lidos pelo próprio leitor. Um erro de interpretação aparece
+como divergência entre os dois caminhos, e fabricar obriga a entender cada
+campo. Corrupções também são fabricadas: CRC errado, cópia da GPT divergente,
+cadeia estendida circular, MBR híbrido, LFN órfão, escrita rasgada no fixup.
+
+**O risco que sobra**: escritor e leitor podem compartilhar o **mesmo**
+mal-entendido da especificação. Por isso falta ler um volume formatado por um
+produtor independente (seção 5.4).
+
+### 5.3 Teste de mutação
+
+Teste de mutação é testar os testes: introduz-se um defeito pequeno de
+propósito (o mutante), roda-se a suíte, e se nenhum caso falha o mutante
+**sobreviveu**, revelando um comportamento que nenhum teste observa.
+
+A varredura de `gerenciador_travas.cpp` em 03/11, registrada em
+`docs/GUIA_DO_PROJETO.md` §8.3, foi feita numa worktree separada: 48 mutantes
+mais uma combinação de dois; na primeira passada, 36 mortos e 12
+sobreviventes. Quatro sobreviventes eram buracos reais e viraram quatro casos
+novos em `teste_travas`; cada mutante foi reaplicado contra o seu caso e
+morreu. Os demais foram analisados um a um como equivalentes (não mudam
+comportamento observável), e um foi registrado como não testável de forma
+determinística. Esta varredura **não** foi refeita para este relatório, e os
+outros módulos **não** passaram por teste de mutação.
+
+**O incidente que originou a regra de versionamento.** Durante uma varredura
+anterior, um `git add -A` commitou a cópia de trabalho com um mutante
+aplicado: em `Impl::corrigir`, a linha que retira as posses da vítima estava
+trocada por `(void)t;`, e a correção de impasse escolhia a vítima, anunciava
+a correção e **não liberava nada** (commit `a70d3a9`). A suíte pegava o
+defeito (o caso "a correção toma à força os recursos da vítima de menor
+custo" falhava no HEAD); o que falhou foi o versionamento. A correção veio no
+commit `5c34042`, e a regra ficou em `docs/ARQUITETURA.md` §4.1: com trabalho
+em paralelo, commitar por caminho explícito, nunca `git add -A`.
+
+### 5.4 O que foi verificado na prática, e o que não foi
+
+| Afirmação | Situação |
+|---|---|
+| 303 casos passam no `master` (`dfee2ae`) | **Verificado** em 10/11, `ctest` sequencial |
+| Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 303 |
+| Imagem do cartão SD do Raspberry Pi: partições em LBA 16384 (8 MiB) e 8192 (`--alinhamento=4`), PARTUUID coerente com o `cmdline.txt`, superbloco com crc32c conferindo | **Verificado** na CLI, 10/11 |
+| Leitor de superbloco contra `mke2fs`/`dumpe2fs`/`blkid` reais | **Verificado no WSL** por quem desenvolveu a frente (commit `7de9e59`, `teste_ext4`); não repetido aqui |
+| A imagem do Raspberry Pi montar no Linux | **Não monta**, por construção: só há o superbloco do ext4 |
+| FAT32 da imagem do Raspberry Pi validada por `fsck` externo | **Não feito** |
+| Imagem FAT32 da fábrica lida pelo leitor (lacuna de 1 MiB, `?EGREDO.TXT`, nome longo, 12 faixas, espaço livre) | **Verificado** em `.img` |
+| Ciclo `editar` → `desfazer` com SHA-256 idêntico ao original | **Verificado** em `.img`, em 03/11 e de novo em 10/11 |
+| Recusa sem `--escrita` (código 2), no MBR e no boot da FAT32 (código 3) | **Verificado** em `.img`, 10/11 |
+| Impasse com as quatro condições de Coffman e prevenção por ordem total | **Verificado** (`travas`, `travas --prevencao`), 10/11 |
+| Escalonamento de CPU: `cpu --comparar`, starvation com e sem envelhecimento, `cpu-io` | **Verificado** na CLI, 10/11 |
+| `cpu --medir` separando CPU-bound de I/O-bound | **Ruidoso**: o CRC32 oscilou entre 46,9% e 73,3% de E/S em quatro execuções |
+| Enumeração de discos sem privilégio | **Verificado** no PC real |
+| Leitura de setor recusada sem elevação (erro 5) | **Verificado** no PC real, 10/11 |
+| GUI aberta e funcional, 12 painéis originais | **Verificado na tela** (commit `e2d8645`) |
+| Painel "Escalonador de CPU" | **Compilado, não aberto na tela** |
+| Journal da GUI gravado em arquivo | **Compilado, não exercitado na janela** |
+| NTFS e GPT | **Só sobre estruturas fabricadas** nos testes |
+| Ler a GPT, a partição EFI e o `C:` deste PC | **Não feito**: exige administrador |
+| Escrever em pendrive ou VHD | **Não feito** |
+
+> **PENDENTE: teste em alvo físico.** O script `scripts/teste-alvo-fisico.ps1`
+> (commit `2951ec9`) está no `master`, mas **ainda não foi executado**. Ele
+> exige uma janela de administrador e faz, nesta ordem: cria um VHD de 256 MiB
+> particionado e formatado em FAT32 **pelo próprio Windows** (um produtor
+> independente das fábricas do projeto, o que responde ao risco da seção 5.2);
+> grava arquivos com nome longo, apagado e fragmentado; põe o disco offline;
+> lê o VHD com o `disco-cli`; confere as recusas (sem `--escrita`, tabela de
+> partições, setor de boot da FAT32, disco do sistema); faz o ciclo editar →
+> desfazer com SHA-256 do disco inteiro; e por fim lê o disco do sistema em
+> somente leitura (GPT, EFI, `C:`). Com `-Disco N`, faz o mesmo num pendrive.
+> Quando for executado, esta tabela deve receber o resultado de cada passo,
+> com a saída real do `teste-alvo-fisico.log`.
+
+---
+
+## 6. Limitações
+
+Em ordem de importância para a avaliação:
+
+1. **Nenhum alvo físico foi lido com privilégio nem escrito.** Toda escrita
+   verificada foi em `.img`. A leitura do disco do PC exige administrador, que
+   não estava disponível na sessão de desenvolvimento (seção 5.4).
+2. **Fábrica e leitor do mesmo autor.** NTFS, GPT e a FAT32 da imagem do
+   Raspberry Pi só foram lidos sobre estruturas fabricadas pelo projeto. A
+   exceção é o superbloco ext4, conferido contra um gerado pelo `mke2fs` real.
+3. **Preempção, suspensão e cancelamento cooperativos** no
+   `GerenciadorDeTarefas`; não há salvamento de contexto em modo usuário.
+4. **O escalonador de CPU é simulado**, por decisão de projeto; a ponte com o
+   programa real (`--medir`) é ruidosa e distorce rajadas curtas.
+5. **Tempos do `bench` de E/S** vêm de um modelo de custo declarado, não de
+   cronômetro.
+6. **Sem E/S assíncrona, DMA ou interrupção** no `master` (a frente de eventos
+   está pendente, seção 3.1).
+7. **Não implementado**: descompressão LZNT1, leitura de diretórios e arquivos
+   de ext4 (só o superbloco é lido, e por isso a imagem do Raspberry Pi não
+   monta no Linux; os arquivos de firmware dela são stubs), exFAT, busca de
+   bytes, edição por caminho de arquivo. A interface `SistemaDeArquivos::escrever` existe e é testada em
+   FAT32 e NTFS, mas nenhum comando a expõe.
+8. **Código que só os testes exercitam**: `FilaLimitada` (produtor/consumidor)
+   e `TravaDeGiro` (test-and-set).
+9. **Tópicos da ementa sem contrapartida observável** num programa em modo
+   usuário que lê setores: histórico e hardware (UCP, barramento, pipelining),
+   troca de mensagens, jantar dos filósofos, escalonamento de tempo real e de
+   multiprocessadores, overlay, partições estáticas e dinâmicas de memória,
+   ACL do NTFS, HPFS, RTOS e Linux embarcado (`docs/ARQUITETURA.md` §7).
+10. **Extensões declaradas** na base didática: escalonamento de disco, RAID,
+    seek e latência, algoritmo ótimo, GPT, alinhamento, UEFI e wear leveling.
+    Estão marcadas como "extensão", e não como conteúdo dos slides. Há dois
+    tópicos marcados como "slide" cujo conteúdo vai além do slide: a segunda
+    chance (slide 12) e a MFT com fixup (slide 16).
+
+---
+
+## 7. Conclusão
+
+O DiskEditor cobre as seis unidades do plano de ensino com código executável,
+e não com exercícios isolados: cada conceito tem um lugar no programa em que
+ele é necessário, um número que o mede e um comando que o mostra. A estrutura
+em cinco camadas, com a pilha de decoradores da camada 1, reproduz a abordagem
+em camadas do slide 06 e garante por montagem, e não por disciplina de quem
+chama, que nenhuma escrita escape das proteções. O escalonamento de CPU
+completa a unidade 2 sobre o objeto que o slide 10 de fato descreve, os
+processos, com resultados determinísticos que conferem com a conta feita à mão.
+A imagem do cartão SD do Raspberry Pi leva a unidade 6 para um embarcado
+concreto sem exigir hardware, com o layout do gerador oficial e o superbloco
+ext4 conferido contra as ferramentas reais do Linux.
+
+O trabalho também registra o que **não** foi feito: a escrita e a leitura em
+alvo físico, a validação da FAT32 e do NTFS contra um produtor independente e
+as frentes pendentes (interrupções, revisão de segurança, religação do modo
+didático aos slides 10 e 17). Esses pontos estão marcados neste rascunho e
+serão substituídos pela descrição real quando entrarem no `master`.
+
+---
+
+## Referências
+
+Bibliografia básica do plano de ensino:
+
+- DAHMKE, Mark. *Sistemas operacionais para microcomputadores*. Rio de Janeiro:
+  Campus, 1983.
+- MACHADO, Francis Berenger; MAIA, Luiz Paulo. *Arquitetura de sistemas
+  operacionais*. 4. ed. Rio de Janeiro: LTC, 2007.
+- STALLINGS, William. *Operating systems: internals and design principles*.
+  4th ed. Upper Saddle River: Prentice Hall, 2001.
+- TANENBAUM, Andrew S. *Sistemas operacionais modernos*. Rio de Janeiro: LTC,
+  1999.
+- TOSCANI, Simão Sirineo; OLIVEIRA, Rômulo Silva de; CARISSIMI, Alexandre da
+  Silva. *Sistemas operacionais e programação concorrente*. Porto Alegre:
+  Sagra Luzzatto, 2003.
+
+Bibliografia complementar do plano de ensino citada neste relatório:
+
+- MACHADO, Francis Berenger; MAIA, Luiz Paulo. *Introdução à arquitetura de
+  sistemas operacionais*. Rio de Janeiro: LTC, 1992.
+- OLIVEIRA, Rômulo Silva de; CARISSIMI, Alexandre da Silva; TOSCANI, Simão
+  Sirineo. *Sistemas operacionais*. 3. ed. Porto Alegre: Sagra Luzzatto, 2004.
+- TANENBAUM, Andrew S. *Operating systems: design and implementation*.
+  Englewood Cliffs: Prentice-Hall, 1987.
+- LUSEMBO, Plamedi Luzolo. *Protótipo de sistema de automação residencial
+  integrado com Raspberry Pi utilizando Windows*. 2017. TCC (Ciência da
+  Computação) — FURB, Blumenau, 2017.
+- SCHWEDER, Jonathan André. *Protótipo de um alimentador automático de animais
+  com Raspberry Pi*. 2015. TCC (Ciência da Computação) — FURB, Blumenau, 2015.
+- STAROSKI, Ricardo Artur. *OBD-JRP: monitoramento veicular com Java e
+  Raspberry Pi*. 2016. TCC (Ciência da Computação) — FURB, Blumenau, 2016.
+
+Material da disciplina: slides 01 a 17 de Sistemas Operacionais (FURB, 2026/2),
+cujo levantamento tópico a tópico está em `docs/ementa/topicos-01-10.md` e
+`docs/ementa/topicos-11-17.md`.
+
+Documentos do projeto: `docs/ARQUITETURA.md`, `docs/GUIA_DO_PROJETO.md`,
+`docs/RETOMAR.md`, `docs/ROTEIRO_APRESENTACAO.md`.
