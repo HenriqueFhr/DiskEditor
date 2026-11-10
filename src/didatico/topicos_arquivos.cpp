@@ -787,8 +787,8 @@ std::vector<Topico> topicosDeArquivos() {
             "Raspberry Pi segue o pi-gen: bootfs no LBA 16384 (8 MiB, commit f621f9e "
             "do pi-gen, de 12/03/2025) e uma lacuna de 8 MiB antes dela que so existe "
             "para o alinhamento; imagem-rpi --alinhamento=4 reproduz as imagens "
-            "anteriores, com a bootfs no LBA 8192. O alinhamento de 8 MiB nao tem "
-            "linha propria: le-se no LBA inicial e na lacuna da tabela.",
+            "anteriores, com a bootfs no LBA 8192. particoes --detalhe imprime o "
+            "maior alinhamento de cada particao: 8 MiB aqui, 1 MiB na demo.img.",
         .comoObservar = "disco-cli particoes rpi.img --detalhe",
         .estruturasReais = {"LBA inicial mod 16384 (8 MiB)", "LBA inicial mod 2048 (1 MiB)"},
     },

@@ -861,9 +861,9 @@ Demonstrações concretas:
    partição é múltiplo de 8 MiB (4 MiB nas imagens anteriores a 03/2025; ao
    menos 8 setores) e explicar que o
    desalinhamento força o controlador a reescrever páginas inteiras da NAND —
-   write amplification. O comando `particoes --detalhe` reporta o
-   alinhamento a 1 MiB (`LBA % 2048`) de cada partição; o de 8 MiB se lê no
-   LBA inicial (16384) e na lacuna de 8 MiB antes da primeira partição. Isso liga diretamente a restrição de
+   write amplification. O comando `particoes --detalhe` reporta, para cada
+   partição, o alinhamento a 1 MiB (`LBA % 2048`) e o maior alinhamento em
+   potência de 2 (8 MiB na imagem do Pi). Isso liga diretamente a restrição de
    recursos do slide 17 à geometria do slide 16.
 8. **Wear leveling** (aprofundamento): explicar, a partir do que a ferramenta
    observa, que o **LBA do cartão SD é virtual** — o FTL (Flash Translation

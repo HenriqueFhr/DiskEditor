@@ -847,9 +847,11 @@ compat, incompat e ro_compat; `superbloco rpi.img --particao=2`). O
 levantamento da ementa (`docs/ementa/topicos-11-17.md`) passou a dizer setor
 16384 (8 MiB) nas imagens atuais e 8192 nas anteriores a 03/2025.
 
-Uma ressalva encontrada nessa conferência: `particoes --detalhe` só informa o
-alinhamento a **1 MiB** (`LBA % 2048`). O alinhamento de 8 MiB não tem linha
-própria; lê-se no LBA inicial (16384) e na lacuna de 8 MiB da tabela.
+Uma ressalva encontrada nessa conferência: `particoes --detalhe` só informava
+o alinhamento a **1 MiB** (`LBA % 2048`). Desde o commit `317f99a` ele também
+imprime o **maior** alinhamento de cada partição; conferido em 10/11:
+"maior alinhamento ......... 8 MiB" na `rpi.img`, 4 MiB com `--alinhamento=4`
+e 1 MiB na `demo.img`.
 
 ---
 
