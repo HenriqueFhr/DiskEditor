@@ -169,7 +169,7 @@ void carregarFonte() {
 // ---------------------------------------------------------------------------
 // Barras de menu e de estado
 // ---------------------------------------------------------------------------
-void desenharMenu(Sessao& sessao, bool& mostrarDemonstracaoDoImGui) {
+void desenharMenu(Sessao& sessao) {
     if (!ImGui::BeginMainMenuBar()) return;
 
     if (ImGui::BeginMenu("Alvo")) {
@@ -215,8 +215,6 @@ void desenharMenu(Sessao& sessao, bool& mostrarDemonstracaoDoImGui) {
                 ImGui::EndMenu();
             }
         }
-        ImGui::Separator();
-        ImGui::MenuItem("Demonstracao do Dear ImGui", nullptr, &mostrarDemonstracaoDoImGui);
         ImGui::EndMenu();
     }
 
@@ -285,6 +283,11 @@ void desenharPaineis(Sessao& sessao) {
         if (!painel->visivel()) continue;
         if (!painel->disponivel(sessao)) continue;
 
+        // Tamanho inicial de um painel que nunca foi aberto e nao esta no
+        // arranjo gravado: sem ele, o painel abre solto e a biblioteca de
+        // interface o encolhe ao conteudo - com tabelas que se esticam a
+        // largura disponivel, isso da uma janela de poucos pixels.
+        ImGui::SetNextWindowSize(ImVec2(760.0f, 520.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin(painel->titulo(), &painel->visivel())) {
             // Um painel com defeito nao pode derrubar o programa inteiro: a
             // excecao e contida aqui e relatada na barra de estado.
@@ -391,6 +394,7 @@ void montarArranjoPadrao(ImGuiID raiz) {
     ImGui::DockBuilderDockWindow("Tarefas", abaixo);
     ImGui::DockBuilderDockWindow("Travas e impasses", abaixo);
     ImGui::DockBuilderDockWindow("Desfazer e protecao", abaixo);
+    ImGui::DockBuilderDockWindow("Escalonador de CPU", abaixo);
 
     ImGui::DockBuilderFinish(raiz);
 }
@@ -467,7 +471,6 @@ int executarAplicativo(int argc, char** argv) {
         }
     }
 
-    bool mostrarDemonstracaoDoImGui = false;
     int quadrosAteArranjar = 2;
     constexpr ImVec4 kCorDeFundo(0.09f, 0.10f, 0.12f, 1.00f);
 
@@ -502,10 +505,9 @@ int executarAplicativo(int argc, char** argv) {
         }
         criarEspacoDeAncoragem(arranjarAgora);
 
-        desenharMenu(sessao, mostrarDemonstracaoDoImGui);
+        desenharMenu(sessao);
         desenharPaineis(sessao);
         desenharBarraDeEstado(sessao);
-        if (mostrarDemonstracaoDoImGui) ImGui::ShowDemoWindow(&mostrarDemonstracaoDoImGui);
 
         ImGui::Render();
         ::glViewport(0, 0, gLargura, gAltura);
