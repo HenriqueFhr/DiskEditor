@@ -437,7 +437,15 @@ int main() {
     PROVA("leitura alem do fim de um dispositivo real: evento de fim da midia") {
         DespachanteDeEventos d;
         auto obs = observarDispositivo(memoria(8, 1), d);
-        CONFERE_LANCA(obs->ler(8, 1), ErroDeDispositivo);
+        // Pela lerSetores, que e o caminho por onde a E/S passa. O atalho
+        // ler() confere os limites ANTES de alocar o buffer (revisao de
+        // seguranca, b2ba751: um campo forjado alocava gigabytes), entao um
+        // pedido alem do fim e recusado sem chegar a nenhum dispositivo - nao
+        // ha E/S a observar. O fim de midia relatado pelo Windows (erros 38 e
+        // 1100) vem de dentro de lerSetores e continua sinalizado.
+        std::vector<std::byte> destino(kBps);
+        CONFERE_LANCA(obs->lerSetores(8, 1, destino, Prioridade::Interativa),
+                      ErroDeDispositivo);
         const auto reg = d.registro();
         CONFERE(reg.size() == 1 &&
                 reg[0].evento.origem.find("fim da midia") != std::string::npos);
