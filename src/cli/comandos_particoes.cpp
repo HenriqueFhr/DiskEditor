@@ -129,6 +129,16 @@ int comandoParticoes(const Argumentos& args) {
             std::printf("  alinhamento de 1 MiB ...... %s (LBA %% 2048 = %llu)\n",
                         alinhada ? "sim" : "NAO",
                         static_cast<unsigned long long>(p.primeiroSetor % 2048));
+            // O maior alinhamento em potencia de 2, ate 64 MiB: 1 MiB e o
+            // padrao do Windows e do fdisk; o Raspberry Pi OS (pi-gen) alinha
+            // a 4 MiB ate 03/2025 e a 8 MiB desde entao, para casar com blocos
+            // de apagamento maiores dos cartoes SD.
+            if (alinhada && p.primeiroSetor > 0) {
+                std::uint64_t mib = 1;
+                while (mib < 64 && p.alinhadaEm(2048 * mib * 2)) mib *= 2;
+                std::printf("  maior alinhamento ......... %llu MiB\n",
+                            static_cast<unsigned long long>(mib));
+            }
         }
     }
 

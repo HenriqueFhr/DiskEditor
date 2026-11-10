@@ -325,7 +325,7 @@ std::vector<Topico> topicosDeArquivos() {
             "escrita e RELIDA e comparada depois de gravar "
             "(RegistroDeDesfazer::verificar), o que e write-through levado a sua "
             "consequencia: nao basta mandar gravar, e preciso conferir.",
-        .comoObservar = "disco-cli editar demo.img 4098 0 4C494E4841 --escrita",
+        .comoObservar = "disco-cli editar demo.img 4098 0 4C494E4841 --escrita --sim",
         .estruturasReais = {"ResultadoDeVerificacao", "PoliticaDeEscrita"},
     },
     {

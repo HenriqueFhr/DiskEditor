@@ -167,7 +167,7 @@ std::vector<Topico> topicosDeMemoria() {
             "EstatisticasDeCache::escritasDeVolta (o page out efetivamente realizado). "
             "PoliticaDeEscrita::WriteThrough grava junto; Preguicosa so grava na "
             "substituicao ou em sincronizar().",
-        .comoObservar = "disco-cli editar demo.img 4098 0 4C494E4841 --escrita --preguicosa",
+        .comoObservar = "disco-cli editar demo.img 4098 0 4C494E4841 --escrita --sim --preguicosa",
         .estruturasReais = {"MolduraDeCache::modificada", "escritasDeVolta"},
     },
     {
