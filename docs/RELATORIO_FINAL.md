@@ -4,15 +4,17 @@
 Autor: Henrique Fuhrmann · Prof. Danton Cavalcanti Franco Junior
 
 > **Estado deste rascunho.** Redigido em 10/11/2026 sobre o `master` no commit
-> `dfee2ae` (merge do cartão SD do Raspberry Pi, que vem depois do merge do
-> escalonamento de CPU, `1a18149`). Toda contagem citada aqui foi conferida
-> nesse commit: o código foi compilado numa *worktree* separada, sem as
-> alterações ainda não commitadas da cópia de trabalho, e as saídas citadas
-> foram obtidas rodando o `disco-cli.exe` compilado. As saídas das unidades 1 a
-> 5 foram tiradas no build de `1a18149`; o merge `dfee2ae` só acrescenta
-> arquivos (ext4, Raspberry Pi, dois testes) e dez linhas em `src/cli/alvo.cpp`,
-> sem tocar os módulos dessas unidades. Os blocos marcados **PENDENTE**
-> descrevem o que ainda vai entrar e **não** estão no `master`.
+> `b2ba751` (revisão de segurança), que vem depois dos merges do cartão SD do
+> Raspberry Pi (`dfee2ae`) e do escalonamento de CPU (`1a18149`). Toda
+> contagem citada aqui foi conferida em `b2ba751`: o código foi compilado numa
+> *worktree* separada, sem alterações não commitadas, e as saídas citadas foram
+> obtidas rodando o `disco-cli.exe` compilado. As saídas de `cpu`, `tarefas`,
+> `banqueiro` e `bench` foram tiradas no build de `1a18149`; nenhum commit
+> posterior altera esses módulos. As recusas de escrita, o ciclo
+> editar → desfazer, `travas`, `ls`, `clusters`, `particoes` e os comandos do
+> Raspberry Pi foram **repetidos** no build de `b2ba751`, com o mesmo
+> resultado. Os blocos marcados **PENDENTE** descrevem o que ainda vai entrar e
+> **não** estão no `master`.
 
 ---
 
@@ -42,13 +44,13 @@ Cada comando de medida termina com um parágrafo que liga o número medido ao
 conceito do slide, e o **modo didático** (`disco-cli didatico`) liga cada
 tópico da ementa ao código e ao comando que o demonstra.
 
-**Números do projeto** (conferidos no commit `dfee2ae`):
+**Números do projeto** (conferidos no commit `b2ba751`):
 
 | Item | Valor | Como foi conferido |
 |---|---|---|
 | Linguagem e interface | C++20; Dear ImGui 1.92.9b (docking), Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
 | Executáveis | `disco-cli.exe` (26 comandos) e `diskeditor.exe` (13 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 13 arquivos `src/ui/painel_*.cpp` |
-| Testes | **303 casos em 14 executáveis**, todos passando | `ctest` (14/14) e a linha `OK  N casos` de cada executável |
+| Testes | **316 casos em 16 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas | `ctest` (16/16) e a linha `OK  N casos` de cada executável |
 | Base didática | 107 tópicos em 17 unidades: 99 dos slides e 8 de extensão declarada | última linha de `disco-cli didatico --ementa` |
 | Avisos de compilação | nenhum aviso do compilador (só um aviso do CMake na configuração) | log da compilação |
 | Dependência externa | só o ImGui; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
@@ -743,6 +745,10 @@ erro: editar grava no alvo e exige --escrita. ...           código de saída 2
 `abrirAlvo` (`src/cli/alvo.cpp`) **recusa a escrita no disco do sistema antes
 de abrir**, e a `Sessao` da GUI força o mesmo. O disco do sistema é descoberto
 por `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` sobre o volume da pasta do sistema.
+Desde a revisão de segurança (seção 4.5), a recusa compara a **identidade** do
+dispositivo (`IOCTL_STORAGE_GET_DEVICE_NUMBER`), e não o texto do caminho:
+antes, grafias como `//./PhysicalDrive0`, o nome em minúsculas ou `\\.\C:`
+passavam pela comparação de texto.
 Além disso, o próprio Windows bloqueia a escrita direta em setores de um
 volume montado, mesmo com administrador.
 
@@ -804,19 +810,64 @@ Diferenças honestas em relação a um journal de sistema de arquivos: é um
 
 ### 4.5 Revisão de segurança: "a imagem é maliciosa"
 
-> **PENDENTE: revisão de segurança dos interpretadores de estrutura.** Em
-> andamento na cópia de trabalho principal, **sem commit** em 10/11: um fuzzer
-> de estruturas (`tests/teste_fuzz.cpp`) e casos de regressão
-> (`tests/teste_seguranca.cpp`), com alterações nos interpretadores de BPB,
-> setor de boot NTFS, data runs, índice, GPT e tabela de partições. A premissa
-> é que o programa interpreta bytes vindos de fora (uma imagem baixada, um
-> pendrive de procedência desconhecida) e, diante de bytes **errados**, deve
-> recusar com mensagem, e nunca cair, travar, pedir memória absurda porque um
-> campo forjado mandou ou deixar escapar exceção que não seja recusa. Quando
-> entrar no `master`, esta subseção deve listar os defeitos encontrados, o
-> campo forjado de cada um e a consequência, e a contagem de casos da seção
-> 5.1 deve ser atualizada. **Nenhum desses casos está contado nos 303 deste
-> relatório.**
+O programa interpreta bytes que vêm de fora: uma imagem baixada, um pendrive
+de procedência desconhecida, um disco com setores corrompidos. Os testes das
+seções anteriores provam que a estrutura **correta** é lida corretamente. A
+revisão do commit `b2ba751` prova a outra metade da regra 4 da arquitetura:
+diante de bytes **errados**, o programa recusa com mensagem, e nunca cai,
+trava, pede memória absurda porque um campo forjado mandou, nem deixa escapar
+exceção que não seja recusa.
+
+**Como os defeitos foram achados.** De dois jeitos: lendo os interpretadores
+à procura de campo forjado usado sem conferência, e com um **fuzzer de
+estruturas** (`tests/teste_fuzz.cpp`). O fuzzer parte de quatro imagens-base
+saídas das fábricas do projeto (FAT32 com MBR; NTFS sem particionamento; MBR
+com cadeia estendida e NTFS; GPT com NTFS) e aplica de 1 a 12 mutações
+concentradas nas estruturas: setor de boot, FAT, diretórios, registros MFT,
+blocos INDX, MBR/EBR, cabeçalho e vetor da GPT. O operador `new` desse
+executável recusa alocação acima de 256 MiB, o que transforma "o programa
+tentaria alocar 4 TiB" numa falha observável.
+
+Execução conferida em 10/11:
+
+```
+fuzz: 3000 casos, semente 0x5EC0D15C, 8.5 s; 140008 etapas, 3643 recusas,
+      2800 montagens, 2857 particoes, 23966 leituras de arquivo, 0 falhas
+```
+
+Segundo a mensagem do commit, uma execução mais longa, de 80 000 casos em
+duas sementes, também terminou sem falha; essa não foi repetida aqui. A
+semente é fixa e um caso que falhar pode ser reproduzido isoladamente pela
+variável `DISCO_FUZZ_CASO`.
+
+**Os defeitos corrigidos**, cada um com um caso em `tests/teste_seguranca.cpp`
+reduzido ao mínimo que o reproduz:
+
+| Camada | Campo forjado ou entrada | Consequência antes da correção |
+|---|---|---|
+| 1 | pedido de leitura fora do meio | `Dispositivo::ler` alocava o buffer **antes** de conferir os limites: um campo forjado alocava gigabytes |
+| 1 | `offset + tamanho` em `lerFaixa`/`escreverFaixa` | conferência de estouro de 64 bits acrescentada; o caso é **guarda de regressão** e já passava antes (por isso a tabela tem dez linhas e o commit fala em nove defeitos) |
+| 1 | caminho do disco do sistema em outra grafia | a escrita passava pela recusa por texto (seção 4.2) |
+| 3, NTFS | tamanho do registro MFT de 2³⁰ bytes no setor de boot | alocação absurda; agora o registro e o bloco de índice vão até 64 KiB |
+| 3, NTFS | tamanho de cluster que estoura 32 bits | o cluster virava zero; agora vai até 2 MiB |
+| 3, NTFS | bloco de índice de tamanho zero | o fluxo de índice inteiro era lido |
+| 3, NTFS | soma de deslocamentos de *data runs* | estouro de `int64` |
+| 3, FAT32 | posição da área de dados além de 32 bits | estouro na conta do LBA |
+| 3, FAT32 | diretório com entradas cruzadas na mesma cadeia | listagem O(n²): 203 s no caso de teste; agora linear, 0,05 s |
+| 2, GPT | posição do vetor de entradas e da cópia | as faixas protegidas não seguiam o que o cabeçalho declara |
+
+A mensagem do commit lista ainda proteções sem caso próprio na tabela: `$MFT`
+e `$Bitmap` limitados ao tamanho do dispositivo e `$ATTRIBUTE_LIST` não
+residente de tamanho implausível ignorado. Segundo a mesma mensagem, 8 dos
+casos falhavam no código anterior (conferido pelo autor da revisão), e o de
+`lerFaixa` é guarda de regressão, que já passava. Essa conferência no código
+anterior **não** foi repetida para este relatório; o que foi conferido aqui é
+que os 10 casos passam no `master`. Na execução de 10/11, o caso do diretório
+cruzado imprimiu `listar \BOMBA: 96000 entradas em 0.10 s`.
+
+**Limite da revisão.** O fuzzer e os casos cobrem as estruturas de FAT32,
+NTFS, MBR e GPT fabricadas pelo projeto. O leitor de superbloco ext4 (seção
+3.6), que entrou no mesmo dia, não está entre as imagens-base do fuzzer.
 
 ---
 
@@ -830,7 +881,7 @@ o `ctest` observa. O arquivo temporário de cada teste leva o PID no nome, para
 `ctest -j` não misturar arquivos. Todo `tests/teste_*.cpp` vira um executável
 de teste automaticamente.
 
-Contagem conferida em 10/11, no commit `dfee2ae`, rodando cada executável:
+Contagem conferida em 10/11, no commit `b2ba751`, rodando cada executável:
 
 | Executável | Casos | Módulo |
 |---|---:|---|
@@ -848,13 +899,19 @@ Contagem conferida em 10/11, no commit `dfee2ae`, rodando cada executável:
 | `teste_ntfs` | 44 | fixup, MFT, atributos, data runs, `$I30`, `$Bitmap` |
 | `teste_ext4` | 14 | superbloco ext2/3/4, contra um superbloco real do `mke2fs` |
 | `teste_rpi` | 14 | imagem do cartão SD do Raspberry Pi, lida pelos leitores do projeto |
-| **Total** | **303** | `ctest`: 14 de 14 passaram |
+| `teste_seguranca` | 10 | os defeitos da revisão "a imagem é maliciosa" (seção 4.5) |
+| `teste_fuzz` | 3 | imagens-base íntegras; 3000 imagens mutadas; mutações desfeitas |
+| **Total** | **316** | `ctest`: 16 de 16 passaram |
+
+O `teste_fuzz` conta 3 casos `PROVA`, mas o do meio percorre 3000 imagens
+mutadas; ele não foi contado como 3000.
 
 Os documentos anteriores citam 240 e 245 casos: eram as contagens de 30/10 e
-03/11, antes dos dois casos de write-ahead, dos 28 do escalonador de CPU e dos
-28 do ext4 e do Raspberry Pi. Nesta conferência a suíte foi rodada uma vez, em
-sequência; a repetição com `ctest -j 8` dez vezes seguidas foi feita em 03/11,
-sobre os 245 casos de então, e não foi repetida para os 303.
+03/11, antes dos dois casos de write-ahead, dos 28 do escalonador de CPU, dos
+28 do ext4 e do Raspberry Pi e dos 13 da revisão de segurança. Nesta
+conferência a suíte foi rodada uma vez, em sequência; a repetição com
+`ctest -j 8` dez vezes seguidas foi feita em 03/11, sobre os 245 casos de
+então, e não foi repetida para os 316.
 
 ### 5.2 As fábricas conferem o leitor
 
@@ -898,8 +955,10 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 
 | Afirmação | Situação |
 |---|---|
-| 303 casos passam no `master` (`dfee2ae`) | **Verificado** em 10/11, `ctest` sequencial |
-| Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 303 |
+| 316 casos passam no `master` (`b2ba751`) | **Verificado** em 10/11, `ctest` sequencial |
+| Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 316 |
+| Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** em 10/11; a execução de 80 000 casos é do autor da revisão e não foi repetida |
+| Os casos de `teste_seguranca` falhavam antes da correção | **Afirmado no commit `b2ba751`**; não repetido aqui |
 | Imagem do cartão SD do Raspberry Pi: partições em LBA 16384 (8 MiB) e 8192 (`--alinhamento=4`), PARTUUID coerente com o `cmdline.txt`, superbloco com crc32c conferindo | **Verificado** na CLI, 10/11 |
 | Leitor de superbloco contra `mke2fs`/`dumpe2fs`/`blkid` reais | **Verificado no WSL** por quem desenvolveu a frente (commit `7de9e59`, `teste_ext4`); não repetido aqui |
 | A imagem do Raspberry Pi montar no Linux | **Não monta**, por construção: só há o superbloco do ext4 |
@@ -988,8 +1047,10 @@ ext4 conferido contra as ferramentas reais do Linux.
 
 O trabalho também registra o que **não** foi feito: a escrita e a leitura em
 alvo físico, a validação da FAT32 e do NTFS contra um produtor independente e
-as frentes pendentes (interrupções, revisão de segurança, religação do modo
-didático aos slides 10 e 17). Esses pontos estão marcados neste rascunho e
+as frentes pendentes (interrupções e a religação do modo didático aos slides
+10 e 17). A revisão de segurança mostrou que a regra "estrutura inválida não
+lança, relata" não estava garantida só por estar escrita: nove defeitos
+reais, cada um agora com um caso de teste. Esses pontos estão marcados neste rascunho e
 serão substituídos pela descrição real quando entrarem no `master`.
 
 ---
