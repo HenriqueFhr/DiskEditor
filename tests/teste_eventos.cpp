@@ -605,6 +605,45 @@ int main() {
         CONFERE_IGUAL(tratados(d, TipoDeEvento::ViolacaoDeProtecao), std::uint64_t{1});
     }
 
+    PROVA("escrita concluida com Ctrl-C adiado fica no registro em arquivo e e desfeita") {
+        // A escrita passa por um RegistroDeDesfazer que grava em arquivo; uma
+        // pilha NOVA (outro "processo") carrega o arquivo e desfaz tudo. E o
+        // caminho de 'eventos --escrever' seguido de 'desfazer'.
+        const std::string arquivo = prova::caminhoTemporario("eventos-desfazer.txt");
+        std::filesystem::remove(arquivo);
+        auto base = memoria(32, 1);
+        const auto antes = base->ler(kInicio, kSetores);
+        RegistroDeDesfazer::Config cfg;
+        cfg.exigirConfirmacao = false;
+        cfg.arquivoDoRegistro = arquivo;
+        {
+            DespachanteDeEventos d;
+            auto pilha = montarPilha(base, CacheDeSetores::Config{},
+                                     EscalonadorDeIO::Config{}, cfg);
+            OpcoesDaEscritaInterrompivel o;
+            o.antesDaUnidade = [&](std::size_t u) {
+                if (u == 2) d.sinalizar(ev(TipoDeEvento::InterrupcaoDoUsuario, "console"));
+            };
+            auto obs = observarDispositivo(pilha.topo, d);
+            const auto r = escreverComInterrupcoes(*obs, d, kInicio, padrao(kSetores, 61), o);
+            CONFERE(r.desfecho == ResultadoDaEscritaInterrompivel::Desfecho::Concluida);
+            pilha.desfazer->salvarRegistro();
+            pilha.topo->sincronizar();
+        }
+        CONFERE(base->ler(kInicio, kSetores) == padrao(kSetores, 61));
+        CONFERE(std::filesystem::exists(arquivo));
+        {
+            auto pilha = montarPilha(base, CacheDeSetores::Config{},
+                                     EscalonadorDeIO::Config{}, cfg);
+            pilha.desfazer->carregarRegistro();
+            CONFERE_IGUAL(pilha.desfazer->quantidadeDeAnotacoes(), kSetores);
+            CONFERE_IGUAL(pilha.desfazer->desfazerTudo(), kSetores);
+            pilha.topo->sincronizar();
+        }
+        CONFERE(base->ler(kInicio, kSetores) == antes);
+        std::filesystem::remove(arquivo);
+    }
+
     PROVA("nada gravado quando o conteudo anterior nao pode ser lido") {
         DespachanteDeEventos d;
         auto base = memoria(32, 1);

@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <cstdio>
 #include <sstream>
 #include <stdexcept>
@@ -230,12 +231,24 @@ int escrever(const Argumentos& args, DespachanteDeEventos& d, DispositivoPtr alv
     const auto pausa = args.opcaoNumero("pausa", 0);
     const auto injecoes = lerInjecoes(args);
 
+    // Sem registro de desfazer a escrita nao seria reversivel: recusa, como
+    // `editar`.
+    if (pilha.desfazer == nullptr) {
+        throw std::runtime_error("a pilha montada nao tem registro de desfazer: a escrita nao "
+                                 "seria reversivel, e por isso nao e feita");
+    }
     // As mesmas faixas que `editar` protege: o setor 0 e a GPT.
-    if (pilha.desfazer != nullptr) {
-        for (auto& faixa : faixasDoParticionamento(lerTabelaDeParticoes(*pilha.topo),
-                                                   pilha.topo->totalDeSetores())) {
-            pilha.desfazer->protegerFaixa(std::move(faixa));
-        }
+    for (auto& faixa : faixasDoParticionamento(lerTabelaDeParticoes(*pilha.topo),
+                                               pilha.topo->totalDeSetores())) {
+        pilha.desfazer->protegerFaixa(std::move(faixa));
+    }
+    // O MESMO arquivo de registro de `editar`, `desfazer` e `registro`: as
+    // anotacoes anteriores sao carregadas para que esta escrita se some a
+    // elas, e nao as apague ao salvar.
+    const std::string arquivo = pilha.desfazer->arquivoDoRegistro();
+    {
+        std::error_code erro;
+        if (std::filesystem::exists(arquivo, erro)) pilha.desfazer->carregarRegistro();
     }
 
     // Sem --byte, regrava o proprio conteudo: uma escrita real que nao muda o
@@ -263,16 +276,27 @@ int escrever(const Argumentos& args, DespachanteDeEventos& d, DispositivoPtr alv
                     pausa);
     }
     const auto r = escreverComInterrupcoes(*alvo, d, inicio, dados, o);
+    // O registro ja e gravado antes de cada setor (write-ahead); salvar aqui
+    // garante o estado final, inclusive as anotacoes do desfazer interno.
+    pilha.desfazer->salvarRegistro();
 
+    using D = ResultadoDaEscritaInterrompivel::Desfecho;
     std::printf("\ndesfecho: %s  (%zu de %zu unidades gravadas, %zu desfeitas)\n",
                 nomeDoDesfecho(r.desfecho), r.unidadesGravadas, r.unidadesPlanejadas,
                 r.unidadesDesfeitas);
     if (!r.motivo.empty()) std::printf("motivo: %s\n", r.motivo.c_str());
     if (!r.setoresNaoRestaurados.empty()) {
-        std::printf("setores NAO restaurados: %zu (o registro de desfazer em arquivo os tem)\n",
+        std::printf("setores NAO restaurados: %zu (as anotacoes estao no registro de "
+                    "desfazer: veja 'registro')\n",
                     r.setoresNaoRestaurados.size());
     }
-    using D = ResultadoDaEscritaInterrompivel::Desfecho;
+    std::printf("registro de desfazer: %s\n", arquivo.c_str());
+    if (r.desfecho == D::Concluida) {
+        // Uma anotacao por unidade: desfazer so a ultima devolveria um setor.
+        std::printf("para desfazer (%zu anotacoes, uma por unidade): "
+                    "disco-cli desfazer %s --escrita --tudo\n",
+                    r.unidadesGravadas, args.posicionais[0].c_str());
+    }
     if (r.encerramentoPedido) {
         std::printf(r.desfecho == D::Concluida
                         ? "uma rotina pediu o encerramento: atendida DEPOIS da escrita\n"
@@ -292,13 +316,20 @@ int comandoEventos(const Argumentos& args) {
     imprimirVetor(d);
     if (args.posicionais.empty()) return 0;
 
-    const auto pilha = abrirAlvo(args);
+    // A escrita usa o registro de desfazer padrao do alvo (o mesmo de
+    // `editar`), salvo --registro explicito. Sem isto, abrirAlvo gravaria num
+    // arquivo da pasta atual que `desfazer` e `registro` nao procuram.
+    Argumentos a = args;
+    if (a.temOpcao("escrever") && !a.temOpcao("registro")) {
+        a.opcoes["registro"] = caminhoPadraoDoRegistro(a.posicionais[0]);
+    }
+    const auto pilha = abrirAlvo(a);
     // O decorador fica POR CIMA da pilha: ve as falhas que sobem dela, sem
     // mudar nada embaixo.
     auto alvo = observarDispositivo(pilha.topo, d);
     LigacaoDoConsole console(d);
 
-    if (args.temOpcao("escrever")) return escrever(args, d, alvo, pilha);
+    if (a.temOpcao("escrever")) return escrever(a, d, alvo, pilha);
 
     const auto injecoes = lerInjecoes(args);
     OpcoesDaVarredura o;
