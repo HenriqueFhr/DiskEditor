@@ -202,7 +202,10 @@ std::vector<Topico> topicosDeProcessos() {
             "PerfilDaTarefa e DescritorDeTarefa::perfil(), calculado pela razao "
             "medida entre tempoDeEsperaDeIoMs e tempoDeProcessamentoMs - "
             "classificacao MEDIDA, nao declarada. Percorrer a FAT e varrer o $Bitmap "
-            "saem I/O-bound; calcular somas de verificacao sai CPU-bound.",
+            "saem I/O-bound; calcular somas de verificacao sai CPU-bound. O comando "
+            "cpu <imagem> --medir cronometra tres tarefas reais e as classifica; a "
+            "medida e ruidosa (o CRC32 oscila entre os dois perfis numa imagem que o "
+            "Windows mantem em cache).",
         .comoObservar = "disco-cli tarefas demo.img --particao=1",
         .estruturasReais = {"PerfilDaTarefa", "DescritorDeTarefa::perfil()"},
     },
@@ -279,11 +282,17 @@ std::vector<Topico> topicosDeProcessos() {
             "escalonamento. O remedio dos slides e a prioridade dinamica: todo\n"
             "processo que sai do estado de espera recebe um acrescimo de prioridade.",
         .ondeNoPrograma =
-            "RequisicaoAtendida::esperasNaFila conta quantas vezes a requisicao foi "
-            "preterida, e EstatisticasDeEscalonamento::maiorEsperaNaFila e o indicio "
-            "de starvation. Em tarefas, prioridadeDinamica sobe a cada wakeup.",
-        .comoObservar = "disco-cli bench demo.img --particao=1 --escalonador=todas",
-        .estruturasReais = {"EscalonadorDeIO::Config::envelhecimento"},
+            "No EscalonadorDeCpu, a carga 'starvation' tem um processo LOTE de baixa "
+            "prioridade e uma corrente de processos de alta prioridade. Sem "
+            "envelhecimento o LOTE espera 30 u.t. e so roda quando a corrente acaba; "
+            "com ConfigDoEscalonadorDeCpu::envelhecimento a cada 3 u.t. na fila, roda "
+            "no instante 9. MetricasDeProcesso::maiorEsperaContinua e o indicio. O "
+            "EscalonadorDeIO tem o mesmo remedio para requisicoes de disco, e em "
+            "tarefas prioridadeDinamica sobe a cada wakeup.",
+        .comoObservar =
+            "disco-cli cpu --carga=starvation --politica=prioridade --envelhecimento --intervalo=3",
+        .estruturasReais = {"ConfigDoEscalonadorDeCpu::envelhecimento",
+                            "MetricasDeProcesso::maiorEsperaContinua"},
     },
     {
         .id = "suspensao-x-bloqueio",
@@ -505,6 +514,12 @@ std::vector<Topico> topicosDeProcessos() {
     },
 
     // -- unidade 10: escalonamento ----------------------------------------
+    //
+    // O objeto do slide 10 sao PROCESSOS disputando a CPU. Esses topicos
+    // apontam para o EscalonadorDeCpu (camada 0) e o comando `cpu`, que
+    // resolvem os exercicios de forma deterministica. O EscalonadorDeIO aplica
+    // as mesmas politicas a requisicoes de disco; ele aparece como segunda
+    // aplicacao, e os topicos de disco (SSTF, SCAN, seek) continuam nele.
     {
         .id = "escalonamento-fifo",
         .nome = "FIFO (First-In-First-Out)",
@@ -517,14 +532,17 @@ std::vector<Topico> topicosDeProcessos() {
             "nao-preemptivo, simples de implementar, e tem o defeito de nao permitir\n"
             "prever quando um processo sera executado.",
         .ondeNoPrograma =
-            "PoliticaDeEscalonamento::Fcfs no EscalonadorDeIO. A fila de prontos e a "
-            "fila de requisicoes de setor; o 'processo' e a requisicao.",
-        .comoObservar = "disco-cli bench demo.img --particao=1 --escalonador=todas",
-        .estruturasReais = {"RequisicaoNaFila", "escalonamentoEhPreemptivo()"},
+            "PoliticaDeCpu::Fifo em escalonarCpu (include/disco/nucleo/"
+            "escalonador_cpu.hpp): a fila de prontos e a de processos, com chegada e "
+            "rajadas de CPU e E/S. Na carga 'exemplo' o FIFO da a maior espera maxima "
+            "(22 u.t.). A mesma politica sobre requisicoes de disco e "
+            "PoliticaDeEscalonamento::Fcfs do EscalonadorDeIO.",
+        .comoObservar = "disco-cli cpu --politica=fifo",
+        .estruturasReais = {"PoliticaDeCpu::Fifo", "MetricasDeProcesso::espera"},
     },
     {
         .id = "escalonamento-sjf",
-        .nome = "SJF (Shortest-Job-First)",
+        .nome = "SJF (Shortest-Job-First) e SRTF",
         .unidade = 10,
         .slide = "10-EscalonamentoProcessos",
         .procedencia = Procedencia::Slide,
@@ -532,13 +550,16 @@ std::vector<Topico> topicosDeProcessos() {
             "Executa primeiro a tarefa de menor tempo de utilizacao do processador,\n"
             "para livrar-se do maior numero de processos o quanto antes. Tambem e\n"
             "nao-preemptivo. A dificuldade apontada nos slides e estimar quanto tempo\n"
-            "a tarefa vai usar a CPU.",
+            "a tarefa vai usar a CPU. A versao preemptiva (SRTF) toma a CPU quando\n"
+            "chega um processo com rajada menor que o RESTANTE do atual.",
         .ondeNoPrograma =
-            "PoliticaDeEscalonamento::Sjf ordena pela quantidade de setores da "
-            "requisicao. Aqui a estimativa NAO e um problema - o tamanho do pedido e "
-            "conhecido de antemao -, o que permite ver o algoritmo no seu melhor caso.",
-        .comoObservar = "disco-cli bench demo.img --particao=1 --escalonador=todas",
-        .estruturasReais = {"RequisicaoAtendida::quantidadeDeSetores"},
+            "PoliticaDeCpu::Sjf e PoliticaDeCpu::Srtf. Na simulacao a rajada e "
+            "conhecida porque esta na carga - e a estimativa que o slide diz ser "
+            "dificil, aqui suposta perfeita. Na carga 'exemplo' o SRTF da o menor "
+            "turnaround medio (12,2 u.t.). Em disco (EscalonadorDeIO, Sjf) a "
+            "estimativa e exata: o tamanho do pedido em setores e conhecido.",
+        .comoObservar = "disco-cli cpu --politica=srtf",
+        .estruturasReais = {"PoliticaDeCpu::Sjf", "PoliticaDeCpu::Srtf"},
     },
     {
         .id = "escalonamento-circular",
@@ -551,11 +572,13 @@ std::vector<Topico> topicosDeProcessos() {
             "Esgotado o quantum, ele perde o processador e volta ao fim da fila de\n"
             "prontos. E preemptivo, e nenhum processo consegue monopolizar a CPU.",
         .ondeNoPrograma =
-            "PoliticaDeEscalonamento::Circular, com quantum medido em SETORES "
-            "(Config::quantumEmSetores). RequisicaoAtendida::preempcoes conta quantas "
-            "vezes cada requisicao perdeu a vez.",
-        .comoObservar = "disco-cli bench demo.img --particao=1 --escalonador=todas",
-        .estruturasReais = {"EscalonadorDeIO::Config::quantumEmSetores"},
+            "PoliticaDeCpu::Circular com ConfigDoEscalonadorDeCpu::quantum. O fim do "
+            "quantum e a transicao timerunout do slide 07, registrada em "
+            "EventoDeCpu. Na carga 'exemplo' o circular tem a pior media de "
+            "turnaround, mas a MENOR espera maxima (14 u.t. contra 22 do FIFO): "
+            "justica em troca de mudancas de contexto.",
+        .comoObservar = "disco-cli cpu --politica=circular --quantum=4",
+        .estruturasReais = {"ConfigDoEscalonadorDeCpu::quantum", "MetricasDeProcesso::preempcoes"},
     },
     {
         .id = "escalonamento-por-prioridades",
@@ -570,11 +593,14 @@ std::vector<Topico> topicosDeProcessos() {
             "os I/O-bound, que esperam muito, ganham mais chances de ser escalonados,\n"
             "sem prejudicar os CPU-bound, que executam enquanto os outros esperam.",
         .ondeNoPrograma =
-            "Prioridade::Interativa (rolagem do editor hexadecimal), Normal "
-            "(metadados) e Lote (varredura), com envelhecimento opcional no "
-            "EscalonadorDeIO. Em tarefas, prioridadeDinamica sobe em cada wakeup.",
-        .comoObservar = "disco-cli bench demo.img --particao=1 --escalonador=todas",
-        .estruturasReais = {"Prioridade", "DescritorDeTarefa::prioridadeDinamica"},
+            "PoliticaDeCpu::PrioridadeNaoPreemptiva e PrioridadePreemptiva. A "
+            "prioridade dinamica tem as duas formas: acrescimoAoSairDaEspera (o "
+            "acrescimo do slide, opcao --acrescimo=N) e envelhecimento (opcao "
+            "--envelhecimento). Convencao fixada no cabecalho: menor numero = maior "
+            "prioridade; --maior-primeiro inverte.",
+        .comoObservar = "disco-cli cpu --politica=prioridade-preemptiva",
+        .estruturasReais = {"ConfigDoEscalonadorDeCpu::acrescimoAoSairDaEspera",
+                            "MetricasDeProcesso::prioridadeDinamicaMinima"},
     },
     {
         .id = "multiplas-filas",
@@ -589,11 +615,13 @@ std::vector<Topico> topicosDeProcessos() {
             "se adapta: maior prioridade recebe menor quantum e menor prioridade\n"
             "recebe maior quantum, e o processo migra de fila conforme se comporta.",
         .ondeNoPrograma =
-            "PoliticaDeEscalonamento::MultiplasFilas e MultiplasFilasRealimentadas, "
-            "com uma fila por Prioridade. RequisicaoNaFila::filaDeOrigem diz de qual "
-            "nivel a requisicao saiu.",
-        .comoObservar = "disco-cli bench demo.img --particao=1 --escalonador=todas",
-        .estruturasReais = {"RequisicaoNaFila::filaDeOrigem"},
+            "PoliticaDeCpu::MultiplasFilas (filas fixas pela classe do processo, "
+            "padrao q/q/FIFO) e MultiplasFilasRealimentadas (padrao q/2q/4q): quem "
+            "esgota o quantum desce, quem sai para E/S antes do fim sobe. "
+            "MetricasDeProcesso::promocoes e rebaixamentos contam as migracoes; na "
+            "carga 'cpu-io' o CPU-bound desce e os I/O-bound ficam no alto.",
+        .comoObservar = "disco-cli cpu --carga=cpu-io --politica=realimentacao --eventos",
+        .estruturasReais = {"ConfigDoEscalonadorDeCpu::niveis", "MetricasDeProcesso::rebaixamentos"},
     },
     {
         .id = "turnaround-e-espera",
@@ -607,12 +635,13 @@ std::vector<Topico> topicosDeProcessos() {
             "execucao, e pede-se a media sobre o conjunto de processos. Sao as duas\n"
             "medidas com que se comparam as politicas.",
         .ondeNoPrograma =
-            "RequisicaoAtendida::turnaroundMs() = fim - chegada; esperaMs() = inicio "
-            "do servico - chegada; servicoMs() = fim - inicio do servico. As medias "
-            "estao em EstatisticasDeEscalonamento, e compararPoliticas() recalcula "
-            "ambas para cada politica sobre a MESMA sequencia.",
-        .comoObservar = "disco-cli bench demo.img --particao=1 --escalonador=todas",
-        .estruturasReais = {"RequisicaoAtendida", "EscalonadorDeIO::Comparacao"},
+            "MetricasDeProcesso::turnaround = termino - chegada; espera = turnaround "
+            "- CPU - E/S (com uma rajada so, o 'turnaround - execucao' do slide); "
+            "resposta = primeiro dispatch - chegada. As medias, a utilizacao e o "
+            "throughput estao em ResultadoDeEscalonamento, e --comparar recalcula "
+            "tudo para as oito politicas sobre a MESMA carga.",
+        .comoObservar = "disco-cli cpu --comparar",
+        .estruturasReais = {"MetricasDeProcesso", "ResultadoDeEscalonamento::esperaMedia"},
     },
     {
         .id = "quantum",
@@ -626,11 +655,35 @@ std::vector<Topico> topicosDeProcessos() {
             "inaceitavel. Nas filas com realimentacao a relacao com a prioridade e\n"
             "invertida: mais prioridade, menos quantum.",
         .ondeNoPrograma =
-            "EscalonadorDeIO::ajustarQuantum, com o efeito visivel em "
-            "EstatisticasDeEscalonamento::preempcoes, trocasDeContexto e "
-            "esperaMaximaMs.",
-        .comoObservar = "disco-cli bench demo.img --particao=1 --escalonador=todas --quantum=8",
-        .estruturasReais = {"EstatisticasDeEscalonamento::preempcoes"},
+            "ConfigDoEscalonadorDeCpu::quantum e custoDaTrocaDeContexto (--troca=N). "
+            "Na carga 'exemplo', com troca de 1 u.t.: quantum 1 da 25 trocas e 52,8% "
+            "de utilizacao, com resposta media 3,6; quantum 8 da 5 trocas e 84,8%, "
+            "com resposta media 13,0. E o compromisso do slide, em numero.",
+        .comoObservar = "disco-cli cpu --politica=circular --quantum=1 --troca=1",
+        .estruturasReais = {"ResultadoDeEscalonamento::trocasDeContexto",
+                            "ResultadoDeEscalonamento::tempoEmTroca"},
+    },
+    {
+        .id = "preemptivo-x-nao-preemptivo",
+        .nome = "Escalonamento preemptivo x nao preemptivo",
+        .unidade = 10,
+        .slide = "10-EscalonamentoProcessos",
+        .procedencia = Procedencia::Slide,
+        .conceito =
+            "No nao preemptivo o processo so larga a CPU quando termina ou pede E/S;\n"
+            "o escalonador decide apenas quando ela vaga. No preemptivo o sistema\n"
+            "pode TOMAR a CPU - no fim do quantum ou quando chega alguem mais\n"
+            "prioritario -, o que melhora o tempo de resposta e permite tratar\n"
+            "processos interativos, ao custo de mais mudancas de contexto.",
+        .ondeNoPrograma =
+            "politicaDeCpuEhPreemptiva(): FIFO, SJF e prioridade nao preemptiva de um "
+            "lado; SRTF, circular, prioridade preemptiva e as multiplas filas do "
+            "outro. A coluna 'preem.' de --comparar separa os dois grupos, e "
+            "MetricasDeProcesso::preempcoes conta as perdas involuntarias da CPU. "
+            "Na carga 'cpu-io' as preemptivas sobem a utilizacao de 71,4% (FIFO) "
+            "para 88-100%.",
+        .comoObservar = "disco-cli cpu --carga=cpu-io --comparar",
+        .estruturasReais = {"politicaDeCpuEhPreemptiva()", "ResultadoDeEscalonamento::preempcoes"},
     },
     {
         .id = "escalonamento-de-disco",

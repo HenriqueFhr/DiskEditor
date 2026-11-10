@@ -627,11 +627,13 @@ std::vector<Topico> topicosDeArquivos() {
             "aplicacao dedicada'.",
         .ondeNoPrograma =
             "O programa le o firmware como bytes: a particao EFI System de um PC e "
-            "FAT32 e contem bootmgfw.efi; a particao de boot de um Raspberry Pi tambem "
-            "e FAT32 e contem bootcode.bin e start.elf. Os dois sao carregados por "
-            "firmware antes de existir sistema operacional.",
-        .comoObservar = "disco-cli ls \\\\.\\PhysicalDrive0 \\EFI --particao=1",
-        .estruturasReais = {"particao EFI System (FAT32)", "bootmgfw.efi", "bootcode.bin"},
+            "FAT32 e contem bootmgfw.efi; a particao de boot de um Raspberry Pi 4 "
+            "tambem e FAT32 e contem start4.elf, config.txt e o kernel. Os dois sao "
+            "carregados por firmware antes de existir sistema operacional. A imagem "
+            "de imagem-rpi permite ve-lo sem hardware e sem administrador (os "
+            "binarios de firmware dela sao stubs declarados).",
+        .comoObservar = "disco-cli ls rpi.img --particao=1",
+        .estruturasReais = {"particao EFI System (FAT32)", "bootmgfw.efi", "start4.elf", "config.txt"},
     },
     {
         .id = "restricao-de-recursos",
@@ -676,7 +678,7 @@ std::vector<Topico> topicosDeArquivos() {
     },
     {
         .id = "cartao-sd",
-        .nome = "Cartao SD como meio de armazenamento",
+        .nome = "Cartao SD do Raspberry Pi como meio de armazenamento",
         .unidade = 17,
         .slide = "17-SistemasEmbarcados",
         .procedencia = Procedencia::Slide,
@@ -687,12 +689,64 @@ std::vector<Topico> topicosDeArquivos() {
             "uma rootfs ext4 - quase todo o conteudo das unidades 14 a 16 em um alvo\n"
             "de baixo custo.",
         .ondeNoPrograma =
-            "Etapa opcional do trabalho: o mesmo programa, sobre "
-            "\\\\.\\PhysicalDriveN do leitor de cartao, le o MBR e a particao FAT32 de "
-            "boot. A rootfs ext4 nao e interpretada - o programa suporta FAT32 e NTFS -, "
-            "e isso esta declarado.",
-        .comoObservar = "disco-cli particoes \\\\.\\PhysicalDrive1",
-        .estruturasReais = {"MBR tipo 0x0C (FAT32)", "MBR tipo 0x83 (Linux)"},
+            "Sem hardware: imagem-rpi gera, pela camada 1, o layout que o pi-gen (o "
+            "gerador oficial) grava no cartao - MBR, bootfs FAT32 tipo 0x0C e rootfs "
+            "ext4 tipo 0x83 - e o programa a le com os mesmos leitores. No Pi 4 quem "
+            "le o cartao primeiro e a GPU: o carregador da EEPROM acha a FAT32, a GPU "
+            "executa start4.elf, le config.txt, carrega o .dtb e o kernel8.img e so "
+            "entao libera a CPU ARM; por isso a particao de boot e FAT32. Os binarios "
+            "de firmware da imagem sao stubs; do ext4 so existe o superbloco, e a "
+            "imagem nao monta no Linux. O mesmo comando particoes leria um cartao "
+            "real por \\\\.\\PhysicalDriveN, o que nao foi feito.",
+        .comoObservar = "disco-cli imagem-rpi rpi.img",
+        .estruturasReais = {"MBR tipo 0x0C (FAT32 'bootfs')", "MBR tipo 0x83 (ext4 'rootfs')",
+                            "start4.elf", "config.txt"},
+    },
+    {
+        .id = "partuuid",
+        .nome = "PARTUUID: como o nucleo acha a raiz no cartao",
+        .unidade = 17,
+        .slide = "17-SistemasEmbarcados (extensao)",
+        .procedencia = Procedencia::Extensao,
+        .conceito =
+            "EXTENSAO: nao esta nos slides. O firmware entrega ao nucleo a linha de\n"
+            "comando do cmdline.txt, e nela root=PARTUUID=... diz qual particao e a\n"
+            "raiz. Num disco MBR o PARTUUID e a assinatura de disco do MBR (4 bytes\n"
+            "no offset 440, lidos como inteiro little-endian) em hexadecimal, mais\n"
+            "-01, -02 pelo numero da particao.",
+        .ondeNoPrograma =
+            "A fabrica do cartao (src/arquivos/raspberry/fabrica_rpi.cpp) grava a "
+            "assinatura 0x5C3A91E4 no offset 440 (bytes e4 91 3a 5c) e um cmdline.txt "
+            "com root=PARTUUID=5c3a91e4-02, coerentes entre si. particoes mostra a "
+            "assinatura do disco, imagem-rpi o PARTUUID de cada particao, e cat le o "
+            "cmdline.txt da FAT32.",
+        .comoObservar = "disco-cli cat rpi.img \\cmdline.txt --particao=1",
+        .estruturasReais = {"assinatura de disco do MBR (offset 440)", "cmdline.txt"},
+    },
+    {
+        .id = "superbloco-ext4",
+        .nome = "Superbloco do ext4 e as mascaras de caracteristicas",
+        .unidade = 17,
+        .slide = "17-SistemasEmbarcados (extensao)",
+        .procedencia = Procedencia::Extensao,
+        .conceito =
+            "EXTENSAO: o ext4 nao esta nos slides; e o sistema de arquivos da rootfs\n"
+            "do cartao. O superbloco fica no byte 1024 do volume, grava o EXPOENTE do\n"
+            "bloco (2^(10 + s_log_block_size)) e declara as caracteristicas em tres\n"
+            "mascaras: compat (quem nao conhece pode ignorar), incompat (quem nao\n"
+            "conhece NAO pode montar) e ro_compat (quem nao conhece so monta para\n"
+            "leitura). E assim que o formato evolui, e o que separa ext2, ext3 e\n"
+            "ext4, que tem o mesmo numero magico 0xEF53.",
+        .ondeNoPrograma =
+            "include/disco/arquivos/ext4.hpp e src/arquivos/ext4/superbloco.cpp: so o "
+            "superbloco e lido - campo a campo, com a soma crc32c conferida -, sem "
+            "diretorios, i-nodes nem extents. Por isso o ext4 NAO implementa "
+            "SistemaDeArquivos, e ls numa particao ext recusa e aponta este comando. "
+            "O leitor foi conferido contra um superbloco real do mke2fs 1.47 "
+            "(tests/teste_ext4.cpp).",
+        .comoObservar = "disco-cli superbloco rpi.img --particao=2",
+        .estruturasReais = {"s_feature_compat", "s_feature_incompat", "s_feature_ro_compat",
+                            "s_log_block_size", "s_checksum (crc32c)"},
     },
     {
         .id = "uefi",
@@ -724,14 +778,19 @@ std::vector<Topico> topicosDeArquivos() {
             "EXTENSAO: alinhamento nao e desenvolvido nos slides. A memoria flash\n"
             "apaga em blocos grandes; se a particao comeca em um LBA que nao e multiplo\n"
             "do bloco de apagamento, uma escrita logica cruza dois blocos fisicos e\n"
-            "obriga o controlador a reescrever os dois - write amplification. A pratica\n"
-            "atual e alinhar a 1 MiB, isto e, a 2048 setores de 512 bytes.",
+            "obriga o controlador a reescrever os dois - write amplification. O minimo\n"
+            "usual e 1 MiB (2048 setores); cartoes maiores tem bloco de apagamento\n"
+            "maior, e o pi-gen alinha a 8 MiB desde 03/2025 (antes, 4 MiB).",
         .ondeNoPrograma =
-            "Particao::alinhadaEm e o relatorio de alinhamento do comando particoes. A "
-            "imagem de demonstracao comeca no LBA 2048 exatamente por isso, e o relato "
-            "da fabrica diz se a particao ficou alinhada a 1 MiB.",
-        .comoObservar = "disco-cli particoes demo.img",
-        .estruturasReais = {"LBA inicial mod 2048"},
+            "Particao::alinhadaEm e o relatorio de alinhamento a 1 MiB de particoes "
+            "--detalhe (LBA % 2048). A imagem de demonstracao comeca no LBA 2048. A imagem do cartao do "
+            "Raspberry Pi segue o pi-gen: bootfs no LBA 16384 (8 MiB, commit f621f9e "
+            "do pi-gen, de 12/03/2025) e uma lacuna de 8 MiB antes dela que so existe "
+            "para o alinhamento; imagem-rpi --alinhamento=4 reproduz as imagens "
+            "anteriores, com a bootfs no LBA 8192. O alinhamento de 8 MiB nao tem "
+            "linha propria: le-se no LBA inicial e na lacuna da tabela.",
+        .comoObservar = "disco-cli particoes rpi.img --detalhe",
+        .estruturasReais = {"LBA inicial mod 16384 (8 MiB)", "LBA inicial mod 2048 (1 MiB)"},
     },
     {
         .id = "wear-leveling",
@@ -750,7 +809,7 @@ std::vector<Topico> topicosDeArquivos() {
             "declarar a limitacao - e e a mesma indirecao endereco logico para endereco "
             "fisico das unidades 12 e 13, agora dentro do dispositivo. E tambem a "
             "justificativa para nao usar pendrive do dia a dia como alvo de escrita.",
-        .comoObservar = "(sem comando: limitacao do dispositivo, declarada no relatorio)",
+        .comoObservar = "disco-cli imagem-rpi rpi.img  (explica; nada mede o FTL)",
         .estruturasReais = {},
     },
     };

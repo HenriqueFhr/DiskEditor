@@ -823,8 +823,11 @@ contexto da unidade 17. Layout típico:
 
 - **MBR** (não GPT) no setor 0 — o Pi usa tabela de partição MBR;
 - **partição 1, `/boot` ou `/boot/firmware`, FAT32**, tipo `0x0C`, começando
-  tipicamente no setor 8192, com `bootcode.bin`, `start*.elf`, `config.txt`,
-  `cmdline.txt`, `kernel*.img` e os *device tree blobs* `*.dtb` / `overlays/`;
+  no setor 16384 nas imagens atuais do Raspberry Pi OS (alinhamento de 8 MiB
+  no pi-gen desde o commit `f621f9e`, de 12/03/2025; antes era 4 MiB, e a
+  partição começava no setor 8192), com `start*.elf`, `config.txt`,
+  `cmdline.txt`, `kernel*.img` e os *device tree blobs* `*.dtb` / `overlays/`
+  (`bootcode.bin` só nos modelos anteriores ao Pi 4, que dá boot pela EEPROM);
 - **partição 2, rootfs, ext4**, tipo `0x83`, com superbloco no offset 1024 do
   início da partição, grupos de blocos, block/inode bitmaps, tabela de i-nodes e
   journal (i-node 8).
@@ -855,10 +858,12 @@ Demonstrações concretas:
    `s_journal_inum` do superbloco, informando o tamanho do journal. Não é preciso
    interpretar os registros para mostrar que a estrutura existe e onde está.
 7. **Alinhamento e flash** (aprofundamento): verificar se o início de cada
-   partição é múltiplo de 4 MiB (ou ao menos de 8 setores) e explicar que o
+   partição é múltiplo de 8 MiB (4 MiB nas imagens anteriores a 03/2025; ao
+   menos 8 setores) e explicar que o
    desalinhamento força o controlador a reescrever páginas inteiras da NAND —
-   write amplification. O comando `particoes --alinhamento` reporta
-   `início_LBA mod 8192` por partição. Isso liga diretamente a restrição de
+   write amplification. O comando `particoes --detalhe` reporta o
+   alinhamento a 1 MiB (`LBA % 2048`) de cada partição; o de 8 MiB se lê no
+   LBA inicial (16384) e na lacuna de 8 MiB antes da primeira partição. Isso liga diretamente a restrição de
    recursos do slide 17 à geometria do slide 16.
 8. **Wear leveling** (aprofundamento): explicar, a partir do que a ferramenta
    observa, que o **LBA do cartão SD é virtual** — o FTL (Flash Translation

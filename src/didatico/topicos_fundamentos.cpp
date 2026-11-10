@@ -251,6 +251,110 @@ std::vector<Topico> topicosDeFundamentos() {
         .estruturasReais = {"EstatisticasDeCache::blocosLidosDoMeio"},
     },
     {
+        .id = "interrupcao-x-excecao",
+        .nome = "Interrupcao (assincrona) x excecao (sincrona)",
+        .unidade = 5,
+        .slide = "05-SistemasMultiprogramaveis",
+        .procedencia = Procedencia::Slide,
+        .conceito =
+            "A excecao (interrupcao interna, trap) e resultado direto da execucao do\n"
+            "proprio programa - divisao por zero, overflow - e e sincrona: acontece\n"
+            "sempre no mesmo ponto. A interrupcao externa e gerada pelo sistema ou\n"
+            "por um dispositivo, independe do programa em execucao e e assincrona:\n"
+            "pode chegar a qualquer momento.",
+        .ondeNoPrograma =
+            "ClasseDeEvento no vetor de eventos (include/disco/nucleo/"
+            "vetor_de_eventos.hpp). Sincronos: falha de leitura e de escrita, violacao "
+            "de protecao, CRC32 da GPT invalido, fixup incorreto, assinatura de boot "
+            "ausente - tratados no ponto em que a operacao os causa. Assincronos: "
+            "remocao do dispositivo, Ctrl-Break, Ctrl-C, temporizador - ficam "
+            "pendentes ate a proxima fronteira. Em modo usuario e uma analogia: nada "
+            "toca a IDT, e o Ctrl-C chega por uma thread criada pelo Windows.",
+        .comoObservar = "disco-cli eventos ruim.img  (criada antes com: disco-cli eventos "
+                        "--fabricar=crc-gpt ruim.img)",
+        .estruturasReais = {"ClasseDeEvento::Sincrono", "ClasseDeEvento::Assincrono"},
+    },
+    {
+        .id = "vetor-de-interrupcao",
+        .nome = "Vetor de interrupcao",
+        .unidade = 5,
+        .slide = "05-SistemasMultiprogramaveis",
+        .procedencia = Procedencia::Slide,
+        .conceito =
+            "O vetor de interrupcao contem o endereco da rotina de tratamento de\n"
+            "cada tipo de evento. O sistema conhece a posicao de cada endereco: o\n"
+            "numero do evento indexa o vetor, e o processador desvia para a rotina\n"
+            "que esta naquela posicao.",
+        .ondeNoPrograma =
+            "DespachanteDeEventos: um vetor de kTamanhoDoVetor = 10 entradas indexado "
+            "por TipoDeEvento, em que cada posicao guarda a rotina (um objeto funcao). "
+            "Trocar a rotina e gravar na posicao do vetor. O comando 'eventos' "
+            "imprime a tabela numero -> rotina, com classe, mascara e prioridade.",
+        .comoObservar = "disco-cli eventos",
+        .estruturasReais = {"TipoDeEvento", "kTamanhoDoVetor"},
+    },
+    {
+        .id = "mascara-de-interrupcao",
+        .nome = "Interrupcoes mascaraveis e nao mascaraveis",
+        .unidade = 5,
+        .slide = "05-SistemasMultiprogramaveis",
+        .procedencia = Procedencia::Slide,
+        .conceito =
+            "Interrupcoes mascaraveis podem ser desabilitadas pelo processador; as\n"
+            "nao mascaraveis tem tratamento obrigatorio. A excecao nao se mascara:\n"
+            "ela e consequencia da propria instrucao.",
+        .ondeNoPrograma =
+            "ModoDeMascara (Habilitado, Adiar, Descartar) por tipo de evento. "
+            "SecaoSemInterrupcoes e o CLI ... STI do x86: adia os mascaraveis e "
+            "restaura a mascara ao sair. Ctrl-C e temporizador sao mascaraveis; "
+            "remocao do dispositivo e Ctrl-Break nao. Na escrita interrompivel, o "
+            "Ctrl-Break aborta e DESFAZ as unidades gravadas, e o Ctrl-C espera a "
+            "escrita terminar.",
+        .comoObservar = "disco-cli eventos demo.img --escrita --escrever=6000 -n 8 --byte=0x55 "
+                        "--injetar=ctrl-break@3",
+        .estruturasReais = {"ModoDeMascara", "SecaoSemInterrupcoes"},
+    },
+    {
+        .id = "prioridade-de-interrupcao",
+        .nome = "Prioridade das interrupcoes",
+        .unidade = 5,
+        .slide = "05-SistemasMultiprogramaveis",
+        .procedencia = Procedencia::Slide,
+        .conceito =
+            "Quando varias interrupcoes estao pendentes, a ordem de atendimento e\n"
+            "dada pela prioridade de cada uma, e nao pela ordem de chegada. E por\n"
+            "isso que os slides ressaltam a importancia das prioridades.",
+        .ondeNoPrograma =
+            "Cada entrada do vetor tem prioridade (maior = mais urgente: remocao 15, "
+            "Ctrl-Break 14, Ctrl-C 8, temporizador 4). Na fronteira, "
+            "DespachanteDeEventos atende os pendentes do mais prioritario ao menos; "
+            "empate se resolve pela chegada. Em --demonstrar o temporizador chega "
+            "primeiro e e atendido por ultimo.",
+        .comoObservar = "disco-cli eventos --demonstrar",
+        .estruturasReais = {"prioridade de cada entrada do vetor"},
+    },
+    {
+        .id = "passos-da-interrupcao",
+        .nome = "Passos do tratamento de uma interrupcao",
+        .unidade = 5,
+        .slide = "05-SistemasMultiprogramaveis",
+        .procedencia = Procedencia::Slide,
+        .conceito =
+            "Os passos, na ordem do slide: salva os registradores; identifica a\n"
+            "origem da interrupcao; obtem o endereco da rotina de tratamento no\n"
+            "vetor; executa a rotina; restaura os registradores e volta ao programa.",
+        .ondeNoPrograma =
+            "Cada despacho do DespachanteDeEventos registra os cinco passos com o que "
+            "de fato aconteceu: o contexto salvo e o nome da operacao, a unidade "
+            "corrente e o registrador de mascara (nao ha registradores de CPU em modo "
+            "usuario); a origem e o numero do evento; o endereco e vetor[n]. A "
+            "'fronteira de instrucao' e um ponto que a operacao chama explicitamente: "
+            "no hardware a verificacao e automatica.",
+        .comoObservar = "disco-cli eventos demo.img --escrita --escrever=6000 -n 8 --byte=0x55 "
+                        "--injetar=ctrl-c@3",
+        .estruturasReais = {"DespachanteDeEventos", "registro de eventos (5 passos)"},
+    },
+    {
         .id = "instrucao-privilegiada",
         .nome = "Instrucao privilegiada",
         .unidade = 6,
@@ -322,7 +426,7 @@ std::vector<Topico> topicosDeFundamentos() {
             "quatro. A alternativa monolitica deixa as rotinas interagirem\n"
             "livremente; a cliente-servidor reduz o nucleo ao minimo.",
         .ondeNoPrograma =
-            "As quatro camadas do projeto, com a regra explicita de que nenhuma "
+            "As cinco camadas do projeto (0 a 4), com a regra explicita de que nenhuma "
             "camada superior conhece a inferior pelo tipo concreto: a camada 3 recebe "
             "um DispositivoPtr, a camada 4 recebe um SistemaDeArquivos*.",
         .comoObservar = "disco-cli didatico estrutura-em-camadas",
