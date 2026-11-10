@@ -38,3 +38,6 @@ diskeditor-layout.ini
 planodeensino.txt
 teste-alvo-fisico.log
 PhysicalDrive*.desfazer.txt
+
+# Excecao: a documentacao de estudo interno gerada por scripts/gerar-pdf-estudo.py
+!docs/DiskEditor_Estudo_Interno.pdf

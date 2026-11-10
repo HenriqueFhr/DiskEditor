@@ -218,7 +218,7 @@ def main() -> int:
         corpo, titulos = md_para_html(ler(caminho), f"p{i}")
         sumario.append(f'<li class="n1">{rotulo} — {html.escape(nome)}</li>')
         for nivel, ident, texto in titulos:
-            if nivel <= 3:
+            if 2 <= nivel <= 3:
                 sumario.append(f'<li class="n{min(nivel, 3)}"><a href="#{ident}">{texto}</a></li>')
         corpos.append(
             f'<section class="abertura"><div class="rotulo">{rotulo}</div>'
