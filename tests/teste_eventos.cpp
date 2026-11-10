@@ -23,6 +23,7 @@
 #include "disco/arquivos/ntfs.hpp"
 #include "disco/arquivos/sondas_de_eventos.hpp"
 #include "disco/dispositivo/dispositivo_observado.hpp"
+#include "disco/dispositivo/registro_desfazer.hpp"
 #include "disco/nucleo/vetor_de_eventos.hpp"
 #include "disco/particao/tabela_particoes.hpp"
 #include "prova.hpp"
@@ -577,6 +578,31 @@ int main() {
         // escrita falha (a da unidade e as quatro do desfazer).
         CONFERE(d.contadores(TipoDeEvento::RemocaoDoDispositivo).tratados >= 1);
         CONFERE(r.encerramentoPedido);
+    }
+
+    PROVA("escrita recusada na metade (faixa protegida): desfaz so o que gravou") {
+        // Um RegistroDeDesfazer de verdade, protegendo os setores 8 e 9: a
+        // escrita de 4..11 grava 4..7, e recusada no 8 e volta ao original.
+        DespachanteDeEventos d;
+        auto base = memoria(32, 1);
+        const auto antes = base->ler(kInicio, kSetores);
+        RegistroDeDesfazer::Config cfg;
+        cfg.exigirConfirmacao = false;
+        auto pilha = montarPilha(base, CacheDeSetores::Config{}, EscalonadorDeIO::Config{},
+                                 cfg);
+        FaixaProtegida faixa;
+        faixa.primeiroSetor = 8;
+        faixa.quantidadeDeSetores = 2;
+        faixa.motivo = "teste";
+        pilha.desfazer->protegerFaixa(faixa);
+        auto obs = observarDispositivo(pilha.topo, d);
+        const auto r = escreverComInterrupcoes(*obs, d, kInicio, padrao(kSetores, 5));
+        CONFERE(r.desfecho == ResultadoDaEscritaInterrompivel::Desfecho::Desfeita);
+        CONFERE_IGUAL(r.unidadesGravadas, std::size_t{4});
+        CONFERE_IGUAL(r.unidadesDesfeitas, std::size_t{4});
+        CONFERE(r.setoresNaoRestaurados.empty());
+        CONFERE(obs->ler(kInicio, kSetores) == antes);
+        CONFERE_IGUAL(tratados(d, TipoDeEvento::ViolacaoDeProtecao), std::uint64_t{1});
     }
 
     PROVA("nada gravado quando o conteudo anterior nao pode ser lido") {

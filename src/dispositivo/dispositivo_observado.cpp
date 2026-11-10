@@ -242,6 +242,14 @@ ResultadoDaEscritaInterrompivel escreverComInterrupcoes(
                     inicio + primeiro, quantos,
                     dados.subspan(primeiro * bps, quantos * bps));
                 ++r.unidadesGravadas;
+            } catch (const EscritaNegada& erro) {
+                // Recusa ANTES de tocar o meio (somente leitura, faixa
+                // vital): a unidade recusada nao foi gravada e nao entra no
+                // desfazer - regrava-la com o "antes" seria recusado de novo.
+                r.motivo = "escrita recusada na unidade " + std::to_string(u) + ": " +
+                           erro.what();
+                desfazer(r.unidadesGravadas);
+                break;
             } catch (const std::exception& erro) {
                 // A unidade que falhou pode ter sido gravada em parte: entra
                 // no desfazer junto com as anteriores.
