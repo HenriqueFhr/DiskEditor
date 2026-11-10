@@ -122,6 +122,14 @@ struct ConferenciaDaGpt {
     bool copiaDeSegurancaConfere{false};    ///< igual a primaria, entrada por entrada
     Lba lbaDaCopia{0};
 
+    /// Onde os vetores de entradas ESTAO, segundo os cabecalhos lidos (zero se
+    /// o cabecalho nao foi lido ou declara tamanho absurdo). A protecao contra
+    /// escrita usa estes valores, e nao a posicao convencional (LBA 2 a 33).
+    Lba lbaDasEntradas{0};
+    std::uint64_t setoresDasEntradas{0};
+    Lba lbaDasEntradasDaCopia{0};
+    std::uint64_t setoresDasEntradasDaCopia{0};
+
     std::uint32_t revisao{0};
     std::uint32_t tamanhoDoCabecalho{0};
     std::uint32_t entradasReservadas{0};

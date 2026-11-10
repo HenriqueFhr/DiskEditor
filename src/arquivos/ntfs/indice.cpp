@@ -208,6 +208,11 @@ void VolumeNTFS::percorrerIndice(
     // que se apontem, travariam a travessia. Guardam-se os VCN ja visitados e
     // limita-se a profundidade - a arvore B+ do NTFS nunca passa de poucos
     // niveis mesmo com milhoes de arquivos.
+    const bool blocoDeIndiceValido =
+        bytesPorRegistroDeIndice_ >= bytesPorSetor_ && bytesPorRegistroDeIndice_ != 0 &&
+        bytesPorRegistroDeIndice_ <= 64u * 1024 &&
+        (bytesPorRegistroDeIndice_ & (bytesPorRegistroDeIndice_ - 1)) == 0;
+
     std::set<std::uint64_t> visitados;
     constexpr int kProfundidadeMaxima = 32;
     bool continuar = true;
@@ -241,6 +246,13 @@ void VolumeNTFS::percorrerIndice(
                                    std::to_string(entrada.vcnDoFilho) +
                                    " ja foi visitado; travessia interrompida "
                                    "neste ramo");
+            } else if (!blocoDeIndiceValido) {
+                // Tamanho de bloco zero pediria `lerDoFluxo(..., 0)`, e zero ali
+                // quer dizer "ate o fim do fluxo": um run esparso forjado de
+                // terabytes viraria uma alocacao de terabytes.
+                achados_.push_back("tamanho de bloco de indice invalido (" +
+                                   std::to_string(bytesPorRegistroDeIndice_) +
+                                   " bytes): os nos filhos do indice nao sao lidos");
             } else if (faixasDoIndice.empty()) {
                 achados_.push_back(
                     "entrada de indice aponta um no filho, mas o diretorio nao "

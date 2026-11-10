@@ -53,6 +53,11 @@ void campo(SetorDeBoot& b, const char* nome, std::uint32_t offset,
 
 bool potenciaDeDois(std::uint64_t v) { return v != 0 && (v & (v - 1)) == 0; }
 
+/// Maior cluster que o NTFS formata (Windows 10 1709 em diante).
+constexpr std::uint64_t kMaximoBytesPorCluster = 2u * 1024 * 1024;
+/// Teto para registro MFT e bloco de indice; os valores reais sao 1 e 4 KiB.
+constexpr std::uint32_t kMaximoBytesPorRegistro = 64u * 1024;
+
 }  // namespace
 
 std::string SetorDeBoot::numeroDeSerieTexto() const {
@@ -130,11 +135,25 @@ SetorDeBoot lerSetorDeBoot(std::span<const std::byte> setor) {
             hex(b.setoresPorClusterBruto, 2) + ")");
     }
 
+    // O tamanho do cluster e calculado em 64 bits e limitado a 2 MiB, o maior
+    // que o Windows formata. Em 32 bits, 512 x 2^23 estoura para ZERO, e zero
+    // entraria como divisor e multiplicador em toda conta LCN -> byte.
+    const std::uint64_t bytesPorCluster64 =
+        static_cast<std::uint64_t>(b.bytesPorSetor) * b.setoresPorCluster;
+    if (bytesPorCluster64 > kMaximoBytesPorCluster) {
+        throw ErroDeEstrutura("setor de boot do NTFS: cluster de " +
+                              dec(bytesPorCluster64) + " bytes, acima do maximo de " +
+                              dec(kMaximoBytesPorCluster) + " que o formato usa");
+    }
+
     b.bytesPorRegistroMft = tamanhoComSinal(b.descritorDoRegistroMft, b.bytesPorCluster());
     b.bytesPorRegistroDeIndice =
         tamanhoComSinal(b.descritorDoIndice, b.bytesPorCluster());
 
+    // Teto de 64 KiB: o Windows usa 1 ou 4 KiB. Sem teto, o descritor aceitava
+    // expoente ate 31, e CADA registro lido alocava 2 GiB.
     if (b.bytesPorRegistroMft < b.bytesPorSetor ||
+        b.bytesPorRegistroMft > kMaximoBytesPorRegistro ||
         !potenciaDeDois(b.bytesPorRegistroMft)) {
         throw ErroDeEstrutura(
             "setor de boot do NTFS: tamanho de registro MFT impossivel (" +
@@ -142,6 +161,7 @@ SetorDeBoot lerSetorDeBoot(std::span<const std::byte> setor) {
             hex(static_cast<std::uint8_t>(b.descritorDoRegistroMft), 2) + ")");
     }
     if (b.bytesPorRegistroDeIndice < b.bytesPorSetor ||
+        b.bytesPorRegistroDeIndice > kMaximoBytesPorRegistro ||
         !potenciaDeDois(b.bytesPorRegistroDeIndice)) {
         b.achados.push_back("tamanho de bloco de indice impossivel (" +
                             dec(b.bytesPorRegistroDeIndice) + " bytes)");

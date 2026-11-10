@@ -184,6 +184,16 @@ VolumeNTFS::VolumeNTFS(DispositivoPtr volume) : volume_(std::move(volume)) {
         // que esta em uso, e interpretar o excedente geraria registros falsos.
         bytesDaMft = std::min(bytesDaMft, dadosDaMft->tamanhoReal);
     }
+    // A MFT nao pode ser maior que o proprio dispositivo. Um run esparso forjado
+    // de terabytes faria `listar --apagados` visitar bilhoes de registros.
+    const std::uint64_t bytesDoDispositivo =
+        volume_->totalDeSetores() * static_cast<std::uint64_t>(volume_->bytesPorSetor());
+    if (bytesDaMft > bytesDoDispositivo) {
+        anotar("os data runs do $MFT descrevem " + dec(bytesDaMft) +
+               " bytes, mais que o dispositivo inteiro (" + dec(bytesDoDispositivo) +
+               "): a MFT foi limitada ao tamanho do dispositivo");
+        bytesDaMft = bytesDoDispositivo;
+    }
     totalDeRegistros_ = bytesPorRegistro_ != 0 ? bytesDaMft / bytesPorRegistro_ : 0;
     if (totalDeRegistros_ <= kRegistroDaRaiz) {
         anotar("a MFT tem apenas " + dec(totalDeRegistros_) +
@@ -378,6 +388,17 @@ void VolumeNTFS::colherExtensoes(ntfs::Registro& reg) {
     // seria lido pela metade.
     std::vector<std::byte> conteudo = lista->conteudo;
     if (lista->naoResidente) {
+        // Uma lista real tem poucos KiB (o maximo pratico e 256 KiB). Zero em
+        // lerDoFluxo significa "o fluxo inteiro", e um tamanho forjado com run
+        // esparso gigante alocaria gigabytes: os dois casos sao recusados.
+        constexpr std::uint64_t kMaximoDaLista = 256u * 1024;
+        if (lista->tamanhoReal == 0 || lista->tamanhoReal > kMaximoDaLista) {
+            reg.achados.push_back("registro " + dec(reg.numero) +
+                                  ": $ATTRIBUTE_LIST nao residente com tamanho " +
+                                  dec(lista->tamanhoReal) +
+                                  " bytes, fora do plausivel - ignorado");
+            return;
+        }
         conteudo = lerDoFluxo(lista->faixas, 0, lista->tamanhoReal, Prioridade::Normal);
     }
 
@@ -839,7 +860,26 @@ void VolumeNTFS::carregarBitmap() {
             return;
         }
         const auto faixas = faixasDoFluxo(reg, kTipoDados);
-        bitmap_ = lerDoFluxo(faixas, 0, dados->tamanhoReal, Prioridade::Normal);
+        // Um bit por cluster que o DISPOSITIVO comporta, arredondado a 8 bytes
+        // como o NTFS grava. Alem disso nao ha cluster a descrever, e ler o
+        // tamanho declarado num $Bitmap forjado (run esparso gigante) alocaria
+        // gigabytes de zeros.
+        const std::uint64_t clustersNoDispositivo =
+            bytesPorCluster_ == 0
+                ? 0
+                : volume_->totalDeSetores() *
+                      static_cast<std::uint64_t>(volume_->bytesPorSetor()) /
+                      bytesPorCluster_;
+        const std::uint64_t teto =
+            ((std::min(totalDeClusters_, clustersNoDispositivo) + 63) / 64) * 8;
+        if (dados->tamanhoReal > teto) {
+            anotar("$Bitmap declara " + dec(dados->tamanhoReal) + " bytes, mas " +
+                   dec(teto) + " bastam para os clusters do volume: o excedente "
+                   "nao e lido");
+        }
+        // Tamanho zero em lerDoFluxo significa "ate o fim": aqui e mapa vazio.
+        const std::uint64_t aLer = std::min(dados->tamanhoReal, teto);
+        if (aLer != 0) bitmap_ = lerDoFluxo(faixas, 0, aLer, Prioridade::Normal);
         const std::uint64_t bitsNecessarios = totalDeClusters_;
         if (bitmap_.size() * 8 < bitsNecessarios) {
             anotar("$Bitmap tem " + dec(bitmap_.size() * 8) + " bits para " +

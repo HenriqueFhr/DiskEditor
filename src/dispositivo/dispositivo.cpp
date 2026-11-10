@@ -51,6 +51,11 @@ void Dispositivo::exigePermissaoDeEscrita() const {
 
 std::vector<std::byte> Dispositivo::ler(Lba inicio, std::size_t quantidade,
                                         Prioridade prioridade) {
+    // Os limites sao conferidos ANTES de alocar. A quantidade costuma vir de um
+    // campo lido do disco (tamanho de registro MFT, de bloco de indice, de
+    // cluster); conferir so depois, em lerSetores, deixava um campo forjado
+    // alocar e zerar gigabytes para entao descobrir que o pedido nao cabia.
+    exigeSetoresValidos(inicio, quantidade);
     std::vector<std::byte> buffer(quantidade * bytesPorSetor());
     lerSetores(inicio, quantidade, buffer, prioridade);
     return buffer;
@@ -60,6 +65,10 @@ std::vector<std::byte> Dispositivo::lerFaixa(std::uint64_t offsetEmBytes,
                                              std::size_t tamanho,
                                              Prioridade prioridade) {
     if (tamanho == 0) return {};
+    if (tamanho - 1 > ~std::uint64_t{0} - offsetEmBytes) {
+        throw ErroDeDispositivo("faixa de bytes fora do meio: offset + tamanho "
+                                "estoura 64 bits");
+    }
 
     const std::uint64_t bps = bytesPorSetor();
     const Lba primeiro = offsetEmBytes / bps;
@@ -78,6 +87,10 @@ void Dispositivo::escreverFaixa(std::uint64_t offsetEmBytes,
                                 Prioridade prioridade) {
     if (dados.empty()) return;
     exigePermissaoDeEscrita();
+    if (dados.size() - 1 > ~std::uint64_t{0} - offsetEmBytes) {
+        throw ErroDeDispositivo("faixa de bytes fora do meio: offset + tamanho "
+                                "estoura 64 bits");
+    }
 
     const std::uint64_t bps = bytesPorSetor();
     const Lba primeiro = offsetEmBytes / bps;

@@ -34,6 +34,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "disco/arquivos/fat32.hpp"
@@ -213,6 +214,58 @@ std::vector<EntradaDeDiretorio> VolumeFAT32::lerDiretorio(
                " tem ponteiro para cluster inexistente na FAT: leitura truncada");
     }
 
+    // COMPRIMENTO DAS CADEIAS, COM MEMORIA. O tamanho alocado de cada entrada e
+    // o comprimento da cadeia dela na FAT. Percorre-la do zero para cada
+    // entrada custava O(entradas x comprimento): um diretorio forjado de N
+    // clusters cujas 16N entradas apontam para a propria cadeia levava minutos
+    // para listar. Aqui cada cluster tem o comprimento calculado UMA vez por
+    // listagem: o "resto da cadeia" a partir de cada no visitado fica guardado.
+    // Mesmo resultado que cadeiaDe(c).clusters.size(), inclusive com ciclo
+    // (de um no dentro do ciclo, conta-se o ciclo; antes dele, prefixo + ciclo).
+    std::unordered_map<Cluster, std::uint64_t> restoDaCadeia;
+    const auto clustersNaCadeia = [&](Cluster c) -> std::uint64_t {
+        if (c == 0 || !clusterValido(c)) return 0;
+        std::vector<Cluster> caminho;
+        std::unordered_map<Cluster, std::size_t> posicao;
+        std::uint64_t base = 0;
+        Cluster no = c;
+        while (true) {
+            if (const auto it = restoDaCadeia.find(no); it != restoDaCadeia.end()) {
+                base = it->second;
+                break;
+            }
+            if (const auto it = posicao.find(no); it != posicao.end()) {
+                // Ciclo a partir de caminho[k]: todos os nos dele valem o ciclo.
+                const std::size_t k = it->second;
+                const std::uint64_t ciclo = caminho.size() - k;
+                for (std::size_t i = k; i < caminho.size(); ++i) {
+                    restoDaCadeia[caminho[i]] = ciclo;
+                }
+                caminho.resize(k);
+                base = ciclo;
+                break;
+            }
+            posicao.emplace(no, caminho.size());
+            caminho.push_back(no);
+            std::uint32_t proximo = 0;
+            try {
+                proximo = entradaDaFat(no);
+            } catch (const ErroDeEstrutura&) {
+                break;
+            }
+            if (proximo >= kFatFimDeCadeia || proximo == kFatClusterDefeituoso ||
+                !clusterValido(proximo)) {
+                break;
+            }
+            no = proximo;
+        }
+        for (std::size_t i = caminho.size(); i > 0; --i) {
+            restoDaCadeia[caminho[i - 1]] = base + (caminho.size() - (i - 1));
+        }
+        const auto it = restoDaCadeia.find(c);
+        return it == restoDaCadeia.end() ? 0 : it->second;
+    };
+
     const auto bytesPorSetor = static_cast<std::uint64_t>(bpb_.bytesPorSetor);
     std::vector<PedacoPendente> pendentes;
     std::uint64_t indice = 0;          // indice da entrada dentro do diretorio
@@ -369,8 +422,10 @@ std::vector<EntradaDeDiretorio> VolumeFAT32::lerDiretorio(
             e.modificacaoDoRegistro = "-";
 
             e.tamanhoEmBytes = leLe<std::uint32_t>(dados, off + kDirFileSize);
+            const std::uint64_t naCadeia = clustersNaCadeia(e.primeiroCluster);
             e.tamanhoAlocadoEmBytes =
-                tamanhoAlocadoDe(e.primeiroCluster, e.tamanhoEmBytes);
+                naCadeia != 0 ? naCadeia * bpb_.bytesPorCluster()
+                              : tamanhoAlocadoDe(e.primeiroCluster, e.tamanhoEmBytes);
             if (e.ehDiretorio) {
                 // A especificacao exige DIR_FileSize igual a zero em diretorio:
                 // o tamanho dele e o que a cadeia de clusters diz. Igualar os

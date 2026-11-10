@@ -311,9 +311,80 @@ void consultarIdentificacao(HANDLE h, std::string& modelo, std::string& serie) {
     serie = texto(d->SerialNumberOffset);
 }
 
+/// Numero do disco fisico que contem o volume do sistema (onde esta a pasta
+/// do Windows), ou -1 se nao der para saber. Consulta com acesso ZERO: nao
+/// exige privilegio.
+int numeroDoDiscoDoSistema() {
+    int discoDoSistema = -1;
+
+    wchar_t pastaDoSistema[MAX_PATH]{};
+    if (::GetSystemDirectoryW(pastaDoSistema, MAX_PATH) > 0) {
+        wchar_t volume[8] = {pastaDoSistema[0], L':', L'\0'};
+        const std::wstring nomeDoVolume = std::wstring(L"\\\\.\\") + volume;
+        Punho hv(::CreateFileW(nomeDoVolume.c_str(), 0,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                               OPEN_EXISTING, 0, nullptr));
+        if (hv.valido()) {
+            std::vector<unsigned char> buffer(1024, 0);
+            DWORD devolvidos = 0;
+            if (::DeviceIoControl(hv.get(), IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
+                                  nullptr, 0, buffer.data(),
+                                  static_cast<DWORD>(buffer.size()), &devolvidos,
+                                  nullptr)) {
+                const auto* ext =
+                    reinterpret_cast<const VOLUME_DISK_EXTENTS*>(buffer.data());
+                if (ext->NumberOfDiskExtents > 0) {
+                    discoDoSistema = static_cast<int>(ext->Extents[0].DiskNumber);
+                }
+            }
+        }
+    }
+    return discoDoSistema;
+}
+
+/// Numero do disco fisico a que um caminho de dispositivo pertence, ou -1.
+/// Vale para QUALQUER grafia que o Windows aceite - \\.\PhysicalDrive0,
+/// \\.\physicaldrive0, //./PhysicalDrive0, \\.\C:,
+/// \\.\GLOBALROOT\Device\Harddisk0\DR0 -, porque pergunta ao proprio
+/// dispositivo aberto, e nao compara texto. Devolve -2 se o caminho nem abre.
+int numeroDoDiscoDe(const std::string& caminho) {
+    Punho h(::CreateFileW(paraWide(caminho).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          nullptr, OPEN_EXISTING, 0, nullptr));
+    if (!h.valido()) return -2;
+    STORAGE_DEVICE_NUMBER numero{};
+    DWORD devolvidos = 0;
+    if (!::DeviceIoControl(h.get(), IOCTL_STORAGE_GET_DEVICE_NUMBER, nullptr, 0, &numero,
+                           sizeof numero, &devolvidos, nullptr)) {
+        return -1;
+    }
+    return static_cast<int>(numero.DeviceNumber);
+}
+
 }  // namespace
 
 DispositivoPtr abrirDiscoFisico(const std::string& caminho, bool permitirEscrita) {
+    // REGRA 2 DA SEGURANCA DA ESCRITA, na camada 1: o disco do sistema nunca e
+    // aberto para escrita. A conferencia era feita pela CLI e pela GUI
+    // comparando o TEXTO do caminho com \\.\PhysicalDriveN, e
+    // //./PhysicalDrive0, a grafia minuscula ou \\.\C: passavam. Aqui o
+    // proprio dispositivo diz a que disco pertence. Se nao for possivel saber,
+    // a escrita e recusada: na duvida, o disco e tratado como o do sistema.
+    if (permitirEscrita) {
+        const int sistema = numeroDoDiscoDoSistema();
+        const int alvo = numeroDoDiscoDe(caminho);
+        if (sistema >= 0 && alvo == sistema) {
+            throw EscritaNegada("'" + caminho + "' pertence ao disco do sistema (disco " +
+                                std::to_string(sistema) +
+                                "): a escrita nele nao e permitida por este programa. "
+                                "Use um arquivo de imagem, um VHD ou um pendrive de teste.");
+        }
+        // -2: o caminho nem abre; o construtor abaixo relata o erro real.
+        if (sistema >= 0 && alvo == -1) {
+            throw EscritaNegada("nao foi possivel confirmar a que disco fisico '" +
+                                caminho + "' pertence; sem saber se e o disco do "
+                                "sistema, a escrita e recusada");
+        }
+    }
     return std::make_shared<DiscoFisicoWindows>(caminho, permitirEscrita);
 }
 
@@ -322,31 +393,7 @@ std::vector<DiscoDoSistema> listarDiscosDoSistema() {
 
     // Em que disco fisico esta o volume do sistema? Serve para marcar o disco
     // que NUNCA deve ter a escrita liberada.
-    int discoDoSistema = -1;
-    {
-        wchar_t pastaDoSistema[MAX_PATH]{};
-        if (::GetSystemDirectoryW(pastaDoSistema, MAX_PATH) > 0) {
-            wchar_t volume[8] = {pastaDoSistema[0], L':', L'\0'};
-            const std::wstring nomeDoVolume = std::wstring(L"\\\\.\\") + volume;
-            Punho hv(::CreateFileW(nomeDoVolume.c_str(), 0,
-                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                   OPEN_EXISTING, 0, nullptr));
-            if (hv.valido()) {
-                std::vector<unsigned char> buffer(1024, 0);
-                DWORD devolvidos = 0;
-                if (::DeviceIoControl(hv.get(), IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
-                                      nullptr, 0, buffer.data(),
-                                      static_cast<DWORD>(buffer.size()), &devolvidos,
-                                      nullptr)) {
-                    const auto* ext =
-                        reinterpret_cast<const VOLUME_DISK_EXTENTS*>(buffer.data());
-                    if (ext->NumberOfDiskExtents > 0) {
-                        discoDoSistema = static_cast<int>(ext->Extents[0].DiskNumber);
-                    }
-                }
-            }
-        }
-    }
+    const int discoDoSistema = numeroDoDiscoDoSistema();
 
     for (int n = 0; n < 32; ++n) {
         const std::string caminho = "\\\\.\\PhysicalDrive" + std::to_string(n);

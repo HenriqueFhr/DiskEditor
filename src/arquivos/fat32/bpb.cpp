@@ -147,6 +147,19 @@ Bpb decodificarBpb(std::span<const std::byte> setorDeBoot) {
     if (b.setoresPorFat32 == 0) {
         throw ErroDeEstrutura("BPB_FATSz32 igual a zero: tabela de alocacao vazia");
     }
+    // A posicao da area de dados e calculada em 32 bits em primeiroSetorDeDados.
+    // Confere-se aqui, em 64, que ela nao estoura: FATSz32 = 0x80000000 + n com
+    // duas FAT dava o MESMO inicio de dados que FATSz32 = n, e o volume montava
+    // com uma FAT1 de 2^31 setores e a FAT2 fora do volume.
+    const std::uint64_t inicioDosDados =
+        static_cast<std::uint64_t>(b.setoresReservados) +
+        static_cast<std::uint64_t>(b.numeroDeFats) * b.setoresPorFat32;
+    if (inicioDosDados > 0xFFFFFFFFull) {
+        throw ErroDeEstrutura("BPB_RsvdSecCnt + BPB_NumFATs x BPB_FATSz32 = " +
+                              dec(inicioDosDados) +
+                              " setores: a area de dados estaria alem dos 32 bits "
+                              "de setor que a FAT32 endereca");
+    }
     if (b.totalDeSetores() == 0) {
         throw ErroDeEstrutura("volume com zero setores (BPB_TotSec16 e BPB_TotSec32 nulos)");
     }

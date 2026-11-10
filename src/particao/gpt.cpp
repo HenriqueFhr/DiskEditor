@@ -299,6 +299,24 @@ void preencheConferencia(ConferenciaDaGpt& conf, const Cabecalho& primario,
     conf.crcDasEntradasConfere = vetorPrimario.lido && vetorPrimario.crcConfere;
 }
 
+/// Guarda onde cada vetor de entradas esta, segundo o proprio cabecalho. So o
+/// que tem assinatura e tamanho plausivel conta: e o que `leVetor` aceitaria.
+void registraPosicoesDosVetores(ConferenciaDaGpt& conf, const Cabecalho& primario,
+                                const Cabecalho& copia, std::size_t bps) {
+    const auto setores = [bps](const Cabecalho& c) -> std::uint64_t {
+        const std::uint64_t bytes = bytesDoVetor(c);
+        return bps == 0 ? 0 : (bytes + bps - 1) / bps;
+    };
+    if (primario.assinatura && setores(primario) != 0) {
+        conf.lbaDasEntradas = primario.lbaDasEntradas;
+        conf.setoresDasEntradas = setores(primario);
+    }
+    if (copia.assinatura && setores(copia) != 0) {
+        conf.lbaDasEntradasDaCopia = copia.lbaDasEntradas;
+        conf.setoresDasEntradasDaCopia = setores(copia);
+    }
+}
+
 }  // namespace
 
 TabelaDeParticoes lerGpt(Dispositivo& dispositivo) {
@@ -456,11 +474,13 @@ TabelaDeParticoes lerGpt(Dispositivo& dispositivo) {
 
     if (usado == nullptr || vetorUsado == nullptr) {
         preencheConferencia(conf, primario, vetorPrimario, primario);
+        registraPosicoesDosVetores(conf, primario, copia, dispositivo.bytesPorSetor());
         tabela.gpt = conf;
         return tabela;   // formato permanece Nenhum
     }
 
     preencheConferencia(conf, primario, vetorPrimario, *usado);
+    registraPosicoesDosVetores(conf, primario, copia, dispositivo.bytesPorSetor());
     montaParticoes(tabela, *usado, *vetorUsado);
     tabela.formato = FormatoDeParticionamento::Gpt;
     tabela.gpt = conf;

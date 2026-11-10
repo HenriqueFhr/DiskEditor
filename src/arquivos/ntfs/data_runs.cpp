@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 
 namespace disco::ntfs {
 namespace {
@@ -112,6 +113,17 @@ std::vector<FaixaDeClusters> decodificarDataRuns(std::span<const std::byte> list
             const std::int64_t delta =
                 leLeLarguraComSinal(lista, p, larguraDoDeslocamento);
             p += larguraDoDeslocamento;
+            // A soma e feita com conferencia de estouro: somar dois int64 que
+            // estouram e comportamento indefinido em C++, e um deslocamento
+            // forjado de +2^63-1 basta para isso.
+            constexpr std::int64_t kMaior = std::numeric_limits<std::int64_t>::max();
+            constexpr std::int64_t kMenor = std::numeric_limits<std::int64_t>::min();
+            if ((delta > 0 && lcnCorrente > kMaior - delta) ||
+                (delta < 0 && lcnCorrente < kMenor - delta)) {
+                achados.push_back("data run com deslocamento que estoura 64 bits: "
+                                  "lista invalida");
+                break;
+            }
             lcnCorrente += delta;
             if (lcnCorrente < 0) {
                 achados.push_back("data run aponta para LCN negativo (" +
@@ -125,6 +137,11 @@ std::vector<FaixaDeClusters> decodificarDataRuns(std::span<const std::byte> list
         if (comprimento == 0) {
             achados.push_back("data run de comprimento zero ignorado");
             continue;
+        }
+        if (comprimento > ~std::uint64_t{0} - vcn) {
+            achados.push_back("data runs cujo VCN acumulado estoura 64 bits: "
+                              "lista invalida");
+            break;
         }
         vcn += comprimento;
         faixas.push_back(faixa);

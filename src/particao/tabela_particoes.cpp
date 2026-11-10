@@ -365,6 +365,28 @@ std::vector<FaixaProtegida> faixasDoParticionamento(const TabelaDeParticoes& tab
             faixas.push_back(
                 {totalDeSetores - 33, 33, "copia de seguranca da GPT", true, false});
         }
+        // As posicoes convencionais acima nao bastam: a especificacao deixa o
+        // cabecalho declarar onde estao o vetor (e quantas entradas ele tem) e a
+        // copia. Um disco com 256 entradas, ou um disco virtual aumentado sem
+        // mover a copia, ficava com parte da GPT GRAVAVEL. Protege-se tambem o
+        // que os cabecalhos declaram, recortado ao disco.
+        const auto acrescenta = [&](Lba inicio, std::uint64_t setores, const char* motivo) {
+            if (setores == 0 || inicio >= totalDeSetores) return;
+            setores = std::min<std::uint64_t>(setores, totalDeSetores - inicio);
+            // No disco comum a posicao declarada E a convencional: nao repete.
+            const bool jaCoberta = std::any_of(
+                faixas.begin(), faixas.end(), [&](const FaixaProtegida& f) {
+                    return inicio >= f.primeiroSetor &&
+                           inicio - f.primeiroSetor + setores <= f.quantidadeDeSetores;
+                });
+            if (!jaCoberta) faixas.push_back({inicio, setores, motivo, true, false});
+        };
+        const auto& g = *tabela.gpt;
+        acrescenta(g.lbaDasEntradas, g.setoresDasEntradas,
+                   "entradas de particao da GPT (posicao declarada no cabecalho)");
+        acrescenta(g.lbaDaCopia, 1, "cabecalho da copia de seguranca da GPT");
+        acrescenta(g.lbaDasEntradasDaCopia, g.setoresDasEntradasDaCopia,
+                   "entradas da copia de seguranca da GPT");
     }
     return faixas;
 }
