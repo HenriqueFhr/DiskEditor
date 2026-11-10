@@ -4,16 +4,17 @@
 Autor: Henrique Fuhrmann · Prof. Danton Cavalcanti Franco Junior
 
 > **Estado deste rascunho.** Redigido em 10/11/2026 sobre o `master` no commit
-> `b2ba751` (revisão de segurança), que vem depois dos merges do cartão SD do
-> Raspberry Pi (`dfee2ae`) e do escalonamento de CPU (`1a18149`). Toda
-> contagem citada aqui foi conferida em `b2ba751`: o código foi compilado numa
+> `7dc4fee`, que vem depois do merge do vetor de eventos (`70c348b`), da
+> revisão de segurança (`b2ba751`) e dos merges do cartão SD do Raspberry Pi
+> (`dfee2ae`) e do escalonamento de CPU (`1a18149`). Toda contagem citada aqui
+> foi conferida em `7dc4fee`: o código foi compilado numa
 > *worktree* separada, sem alterações não commitadas, e as saídas citadas foram
 > obtidas rodando o `disco-cli.exe` compilado. As saídas de `cpu`, `tarefas`,
 > `banqueiro` e `bench` foram tiradas no build de `1a18149`; nenhum commit
 > posterior altera esses módulos. As recusas de escrita, o ciclo
 > editar → desfazer, `travas`, `ls`, `clusters`, `particoes` e os comandos do
 > Raspberry Pi foram **repetidos** no build de `b2ba751`, com o mesmo
-> resultado. Os blocos marcados **PENDENTE** descrevem o que ainda vai entrar e
+> resultado; as saídas de `eventos` são do build de `7dc4fee`. Os blocos marcados **PENDENTE** descrevem o que ainda vai entrar e
 > **não** estão no `master`.
 
 ---
@@ -44,14 +45,14 @@ Cada comando de medida termina com um parágrafo que liga o número medido ao
 conceito do slide, e o **modo didático** (`disco-cli didatico`) liga cada
 tópico da ementa ao código e ao comando que o demonstra.
 
-**Números do projeto** (conferidos no commit `b2ba751`):
+**Números do projeto** (conferidos no commit `7dc4fee`):
 
 | Item | Valor | Como foi conferido |
 |---|---|---|
 | Linguagem e interface | C++20; Dear ImGui 1.92.9b (docking), Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
-| Executáveis | `disco-cli.exe` (26 comandos) e `diskeditor.exe` (13 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 13 arquivos `src/ui/painel_*.cpp` |
-| Testes | **316 casos em 16 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas | `ctest` (16/16) e a linha `OK  N casos` de cada executável |
-| Base didática | 107 tópicos em 17 unidades: 99 dos slides e 8 de extensão declarada | última linha de `disco-cli didatico --ementa` |
+| Executáveis | `disco-cli.exe` (27 comandos) e `diskeditor.exe` (13 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 13 arquivos `src/ui/painel_*.cpp` |
+| Testes | **356 casos em 17 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas | `ctest` (17/17) e a linha `OK  N casos` de cada executável |
+| Base didática | 115 tópicos em 17 unidades: 105 dos slides e 10 de extensão declarada | última linha de `disco-cli didatico --ementa` (com a religação dos slides 05, 10 e 17 descrita abaixo) |
 | Avisos de compilação | nenhum aviso do compilador (só um aviso do CMake na configuração) | log da compilação |
 | Dependência externa | só o ImGui; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
 
@@ -67,7 +68,7 @@ dizem o que foi verificado e o que não foi.
 ## 2. Arquitetura em cinco camadas
 
 ```
-Camada 4  APRESENTAÇÃO      src/cli (26 comandos) · src/ui (13 painéis) · src/didatico
+Camada 4  APRESENTAÇÃO      src/cli (27 comandos) · src/ui (13 painéis) · src/didatico
 Camada 3  SISTEMA DE ARQ.   SistemaDeArquivos ← VolumeFAT32 · VolumeNTFS
                             + superbloco ext2/3/4 (só leitura do superbloco)
                             + fábrica do cartão SD do Raspberry Pi
@@ -75,7 +76,7 @@ Camada 2  PARTICIONAMENTO   MBR (com cadeia estendida) · GPT (2 CRC32 + cópia)
 Camada 1  DISPOSITIVO       imagem · disco físico · recorte de volume
                             + decoradores: RegistroDeDesfazer → CacheDeSetores → EscalonadorDeIO
 Camada 0  NÚCLEO DE APOIO   bytes · GerenciadorDeTarefas · GerenciadorDeTravas ·
-                            Banqueiro · EscalonadorDeCpu
+                            Banqueiro · EscalonadorDeCpu · DespachanteDeEventos
 ```
 
 As regras que sustentam essa divisão estão em `docs/ARQUITETURA.md` §3. As
@@ -188,15 +189,134 @@ o contexto de uma função C++ em execução. A preempção por quantum faz um
 `yield` real, mas a tarefa volta na mesma thread. `FilaLimitada` e
 `TravaDeGiro` são exercitadas só nos testes; nenhum comando as usa.
 
-> **PENDENTE: vetor de tratadores de eventos e interrupções (slide 05).** Em
-> desenvolvimento no ramo `feat/vetor-interrupcao`, ainda fora do `master`. O
-> que entrará: um vetor de tratadores de eventos com despachante, uma escrita
-> interrompível e sondas, e um comando `eventos` com a demonstração. Até lá,
-> **o `master` não tem nenhuma representação de interrupção**: a leitura do
-> disco físico é síncrona (`ReadFile` sem `OVERLAPPED`), e não há DMA nem E/S
-> assíncrona. Quando o ramo entrar, esta subseção deve ganhar: onde está o
-> vetor no código, o que a demonstração mostra e qual é a distância entre um
-> evento em modo usuário e uma interrupção de hardware.
+#### Interrupções e exceções: o vetor de tratadores de eventos
+
+**Onde está.** `include/disco/nucleo/vetor_de_eventos.hpp` (camada 0, o
+`DespachanteDeEventos`), o comando `eventos` (`src/cli/comandos_eventos.cpp`)
+e o teste `tests/teste_eventos.cpp` (40 casos). Entrou no `master` pelo merge
+`70c348b`; o commit `7dc4fee` ajustou o teste depois da revisão de segurança.
+
+**O que reproduz do slide 05.** No hardware, cada evento que desvia a CPU tem
+um número, que indexa o **vetor de interrupção**, onde está o endereço da
+rotina de tratamento. O DiskEditor tem um vetor de 10 entradas para os eventos
+que ele de fato encontra, separados pela **causa**:
+
+- **síncronos (exceção, trap)**, nascidos da própria operação e tratados no
+  ponto em que ocorrem: falha de leitura, falha de escrita, violação de
+  proteção, CRC32 da GPT inválido, fixup incorreto, assinatura de boot ausente;
+- **assíncronos (interrupção)**, vindos de fora, que ficam **pendentes** até a
+  próxima "fronteira de instrução": remoção do dispositivo e Ctrl-Break (não
+  mascaráveis), Ctrl-C e temporizador (mascaráveis).
+
+As regras são as do hardware: exceção não se mascara; um evento mascarável
+pode ser **adiado** (fica pendente e é contado) ou **descartado**; o não
+mascarável sempre passa e **aborta** a escrita em curso; com vários pendentes,
+atende-se primeiro o de **maior prioridade**; durante a rotina os mascaráveis
+ficam mascarados, e a máscara anterior volta no fim. A seção crítica com
+interrupções mascaradas é a classe `SecaoSemInterrupcoes`, o `CLI ... STI` do
+x86. Cada despacho registra os **cinco passos** do slide: salva o contexto,
+identifica a origem, obtém o endereço no vetor, trata, restaura o contexto.
+
+**O que se demonstra.** Saídas reais de 10/11, no build de `7dc4fee`:
+
+```
+disco-cli eventos
+  n   evento                      classe                   mascaravel  prio rotina
+  0   falha de leitura            sincrono (excecao)       NAO (exc.)  12   tratarFalhaDeLeitura
+  ...
+  6   remocao do dispositivo      assincrono (interrupcao) NAO (NMI)   15   tratarRemocao
+  7   Ctrl-Break                  assincrono (interrupcao) NAO (NMI)   14   tratarCtrlBreak
+  8   Ctrl-C                      assincrono (interrupcao) sim         8    tratarCtrlC
+  9   temporizador                assincrono (interrupcao) sim         4    tratarTemporizador
+```
+
+`eventos --demonstrar` abre uma seção sem interrupções e faz chegar, nesta
+ordem, temporizador, Ctrl-C, Ctrl-C, Ctrl-Break e remoção do dispositivo. O
+Ctrl-Break é atendido **dentro** da seção, porque é não mascarável; ao fechar
+a seção, os pendentes saem por prioridade: remoção (15), Ctrl-C (8), Ctrl-C (8,
+empate resolvido pela chegada) e por último o temporizador (4), embora ele
+tenha chegado primeiro.
+
+A **escrita interrompível** liga o conceito a uma operação real do programa.
+Sobre uma imagem `t.img` criada por `criar-imagem` (SHA-256 original
+`8316af1d…`):
+
+```
+disco-cli eventos t.img --escrita --escrever=6000 -n 8 --byte=0x55 --injetar=ctrl-break@3
+desfecho: desfeita  (3 de 8 unidades gravadas, 3 desfeitas)
+motivo: evento nao mascaravel antes da unidade 3
+  #1  Ctrl-Break  [tratado]  atendido em 1.o
+      1 salva contexto: operacao 'escrita de 8 setores a partir do LBA 6000' na unidade 3 (LBA 6003 + 1); registrador de mascara guardado
+      2 identifica a origem: evento 7 (Ctrl-Break), assincrono (interrupcao), NAO mascaravel, vindo de '--injetar'
+      3 obtem o endereco no vetor: vetor[7] -> tratarCtrlBreak
+      4 trata: Ctrl-Break: a escrita em curso e abortada e desfeita; a operacao termina [escrita em curso ABORTADA]
+      5 restaura contexto: volta a operacao '...' na unidade 3 (LBA 6003 + 1); mascara restaurada
+SHA-256 depois: 8316af1d...   (o original)
+```
+
+Com `--injetar=ctrl-c@3`, o Ctrl-C mascarável fica **adiado** e é atendido só
+**depois** da escrita: `desfecho: concluida (8 de 8 unidades gravadas)`. O
+SHA-256 muda (`a7438966…`), e as oito unidades ficam no registro de desfazer
+do alvo. `disco-cli desfazer t.img --escrita --tudo` devolveu o SHA-256 original
+`8316af1d…`. É a diferença entre não mascarável (aborta e desfaz) e mascarável
+(espera a operação chegar a um ponto seguro).
+
+**Comandos.**
+
+```
+disco-cli eventos                       o vetor
+disco-cli eventos --demonstrar          máscara, adiamento e prioridade
+disco-cli eventos t.img --escrita --escrever=6000 -n 8 --byte=0x55 --injetar=ctrl-break@3
+disco-cli eventos t.img --escrita --escrever=6000 -n 8 --byte=0x55 --injetar=ctrl-c@3
+disco-cli desfazer t.img --escrita --tudo
+disco-cli eventos --fabricar=crc-gpt ruim.img      alvo corrompido de propósito (também
+                                                   assinatura-mbr, assinatura-volume,
+                                                   fixup-mft, fixup-indx)
+disco-cli eventos ruim.img                         varredura com o registro das exceções
+```
+
+Numa imagem íntegra, `eventos demo.img` termina com o registro vazio (conferido
+em 10/11: "registro de eventos (0 linhas)"); as exceções de estrutura aparecem
+sobre os alvos fabricados com defeito.
+
+**Modo didático.** O slide 05 ganhou cinco tópicos ligados ao comando
+`eventos`: `interrupcao-x-excecao`, `vetor-de-interrupcao`,
+`mascara-de-interrupcao`, `prioridade-de-interrupcao` e
+`passos-da-interrupcao` (`disco-cli didatico --unidade=5`).
+
+**Ressalvas.**
+
+- **O Ctrl-C entregue pelo Windows não foi verificado.** As demonstrações
+  acima usam `--injetar`, e o teste usa `LigacaoDoConsole::simularSinal`, que
+  executa a mesma rotina que o Windows chamaria. Gerar um Ctrl-C real no
+  ambiente do agente falhou (`AttachConsole`, erro 87), e um Ctrl-C de
+  verdade atingiria todos os processos do console, inclusive o `ctest`.
+- **A remoção física do dispositivo só foi simulada**, por injeção; nenhum
+  pendrive foi arrancado durante uma operação.
+- **Não há painel na GUI** para o vetor de eventos; a demonstração é só pela
+  CLI.
+
+**Limites da analogia**, resumidos do fim de `vetor_de_eventos.hpp`. Vale: o
+vetor indexado pelo número do evento, com a rotina em cada posição; os cinco
+passos na ordem do slide; síncrono × assíncrono pela causa; máscara por tipo,
+adiamento, não mascaráveis, prioridade e máscara restaurada no fim. Não vale:
+
+- nada roda em modo núcleo nem toca o vetor real (a IDT); o Ctrl-C chega por
+  uma thread que o Windows cria para chamar a rotina de
+  `SetConsoleCtrlHandler`, e não por desvio da CPU;
+- a "fronteira de instrução" é um ponto que a operação chama explicitamente
+  entre unidades de trabalho; uma operação que nunca o chama nunca é
+  interrompida, enquanto no hardware a verificação é automática;
+- "salvar o contexto" é copiar o nome da operação, a unidade corrente e a
+  máscara; não há registradores de CPU envolvidos;
+- as exceções de estrutura (CRC, fixup, assinatura) são achados que o
+  chamador já recupera (regra 4 da arquitetura): sinalizá-las é observar, e não
+  desviar o fluxo;
+- a remoção do dispositivo só é percebida quando uma E/S falha com o código
+  correspondente; o modo usuário não recebe a interrupção do controlador.
+
+Continua valendo que a leitura do disco físico é síncrona (`ReadFile` sem
+`OVERLAPPED`), e que não há DMA nem E/S assíncrona no programa.
 
 ### 3.2 Unidade 2 — Escalonamento de processos e controle de deadlock
 
@@ -318,12 +438,17 @@ por linha.
 **GUI.** O painel "Escalonador de CPU" foi **compilado, mas não aberto na
 tela**. Não há verificação visual dele.
 
-> **PENDENTE: modo didático do slide 10.** Na base didática do `master`, os
-> tópicos do slide 10 (FIFO, SJF, circular e quantum, prioridades, múltiplas
-> filas, turnaround e espera) ainda apontam para `bench --escalonador=todas`,
-> isto é, para o escalonador **de E/S**. A religação desses tópicos ao comando
-> `cpu` e a `escalonador_cpu.hpp`, com os tópicos de preemptivo × não
-> preemptivo e starvation, é a próxima tarefa do módulo didático.
+**Modo didático.** Os tópicos do slide 10 (FIFO, SJF e SRTF, circular,
+prioridades, múltiplas filas, turnaround e espera, quantum) apontam para o
+comando `cpu` e para `escalonador_cpu.hpp`, e não mais para o escalonador de
+E/S, que aparece neles como segunda aplicação. Entraram o tópico
+`preemptivo-x-nao-preemptivo` (`cpu --carga=cpu-io --comparar`) e a religação
+de `starvation` (`cpu --carga=starvation --politica=prioridade --envelhecimento
+--intervalo=3`). O tópico `quantum` traz o compromisso em número, conferido
+em 10/11 na carga `exemplo` com troca de contexto de 1 u.t.: quantum 1 dá 25
+trocas e 52,8% de utilização, com resposta média 3,6 u.t.; quantum 8 dá 5
+trocas e 84,8%, com resposta média 13,0. Os tópicos de disco (SSTF, SCAN,
+seek, RAID) continuam no `bench`.
 
 #### 3.2.2 Escalonamento de E/S (as mesmas técnicas, sobre requisições de disco)
 
@@ -711,16 +836,20 @@ disco-cli particoes demo.img                     alinhamento a 1 MiB na imagem d
 leitores do próprio projeto, e `teste_ext4.cpp` (14 casos), com o superbloco
 real do `mke2fs`.
 
-> **PENDENTE: modo didático do slide 17.** A base didática do `master` ainda
-> aponta o tópico "Cartão SD como meio de armazenamento" para
-> `particoes \\.\PhysicalDrive1` (um cartão físico que o projeto não tem) e não
-> tem tópico de superbloco ext4. Os tópicos "cartão SD do Raspberry Pi" (GPU
-> lê a FAT32 antes da CPU, PARTUUID, alinhamento e write amplification, wear
-> leveling e FTL) e "superbloco ext4" (máscaras compat, incompat e ro_compat),
-> ligados a `imagem-rpi`, `cat \cmdline.txt` e `superbloco --particao=2`, são
-> a próxima tarefa do módulo didático. O levantamento da ementa
-> (`docs/ementa/topicos-11-17.md`) ainda diz "tipicamente no setor 8192", o
-> valor anterior a 2025, e será corrigido para 16384 na mesma tarefa.
+**Modo didático.** O tópico `cartao-sd` (agora "Cartão SD do Raspberry Pi")
+aponta para `imagem-rpi` e explica o boot pela GPU; `sistema-embarcado` lê a
+`bootfs` da imagem (`ls rpi.img --particao=1`) em vez da partição EFI do PC,
+que exige administrador; `alinhamento-em-flash` traz os 8 MiB do pi-gen; e
+`wear-leveling` aponta para a explicação de `imagem-rpi`, dizendo que nada
+mede o FTL. Entraram dois tópicos de extensão: `partuuid`
+(`cat rpi.img \cmdline.txt --particao=1`) e `superbloco-ext4` (as máscaras
+compat, incompat e ro_compat; `superbloco rpi.img --particao=2`). O
+levantamento da ementa (`docs/ementa/topicos-11-17.md`) passou a dizer setor
+16384 (8 MiB) nas imagens atuais e 8192 nas anteriores a 03/2025.
+
+Uma ressalva encontrada nessa conferência: `particoes --detalhe` só informa o
+alinhamento a **1 MiB** (`LBA % 2048`). O alinhamento de 8 MiB não tem linha
+própria; lê-se no LBA inicial (16384) e na lacuna de 8 MiB da tabela.
 
 ---
 
@@ -881,7 +1010,7 @@ o `ctest` observa. O arquivo temporário de cada teste leva o PID no nome, para
 `ctest -j` não misturar arquivos. Todo `tests/teste_*.cpp` vira um executável
 de teste automaticamente.
 
-Contagem conferida em 10/11, no commit `b2ba751`, rodando cada executável:
+Contagem conferida em 10/11, no commit `7dc4fee`, rodando cada executável:
 
 | Executável | Casos | Módulo |
 |---|---:|---|
@@ -890,6 +1019,7 @@ Contagem conferida em 10/11, no commit `b2ba751`, rodando cada executável:
 | `teste_travas` | 37 | grafo de alocação, Coffman, redução, prevenção, correção |
 | `teste_banqueiro` | 17 | tabela P/T/M, estado seguro, sequência segura |
 | `teste_escalonador_cpu` | 28 | escalonamento de CPU de processos |
+| `teste_eventos` | 40 | vetor de eventos: exceção × interrupção, máscara, prioridade, escrita interrompível |
 | `teste_cache` | 14 | seis políticas de substituição, ETP, métricas |
 | `teste_escalonador` | 12 | escalonamento de E/S |
 | `teste_desfazer` | 32 | journal, faixas protegidas, write-ahead |
@@ -901,17 +1031,18 @@ Contagem conferida em 10/11, no commit `b2ba751`, rodando cada executável:
 | `teste_rpi` | 14 | imagem do cartão SD do Raspberry Pi, lida pelos leitores do projeto |
 | `teste_seguranca` | 10 | os defeitos da revisão "a imagem é maliciosa" (seção 4.5) |
 | `teste_fuzz` | 3 | imagens-base íntegras; 3000 imagens mutadas; mutações desfeitas |
-| **Total** | **316** | `ctest`: 16 de 16 passaram |
+| **Total** | **356** | `ctest`: 17 de 17 passaram |
 
 O `teste_fuzz` conta 3 casos `PROVA`, mas o do meio percorre 3000 imagens
 mutadas; ele não foi contado como 3000.
 
 Os documentos anteriores citam 240 e 245 casos: eram as contagens de 30/10 e
 03/11, antes dos dois casos de write-ahead, dos 28 do escalonador de CPU, dos
-28 do ext4 e do Raspberry Pi e dos 13 da revisão de segurança. Nesta
+28 do ext4 e do Raspberry Pi, dos 13 da revisão de segurança e dos 40 do vetor
+de eventos. Nesta
 conferência a suíte foi rodada uma vez, em sequência; a repetição com
 `ctest -j 8` dez vezes seguidas foi feita em 03/11, sobre os 245 casos de
-então, e não foi repetida para os 316.
+então, e não foi repetida para os 356.
 
 ### 5.2 As fábricas conferem o leitor
 
@@ -955,8 +1086,8 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 
 | Afirmação | Situação |
 |---|---|
-| 316 casos passam no `master` (`b2ba751`) | **Verificado** em 10/11, `ctest` sequencial |
-| Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 316 |
+| 356 casos passam no `master` (`7dc4fee`) | **Verificado** em 10/11, `ctest` sequencial |
+| Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 356 |
 | Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** em 10/11; a execução de 80 000 casos é do autor da revisão e não foi repetida |
 | Os casos de `teste_seguranca` falhavam antes da correção | **Afirmado no commit `b2ba751`**; não repetido aqui |
 | Imagem do cartão SD do Raspberry Pi: partições em LBA 16384 (8 MiB) e 8192 (`--alinhamento=4`), PARTUUID coerente com o `cmdline.txt`, superbloco com crc32c conferindo | **Verificado** na CLI, 10/11 |
@@ -973,6 +1104,10 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 | Leitura de setor recusada sem elevação (erro 5) | **Verificado** no PC real, 10/11 |
 | GUI aberta e funcional, 12 painéis originais | **Verificado na tela** (commit `e2d8645`) |
 | Painel "Escalonador de CPU" | **Compilado, não aberto na tela** |
+| Vetor de eventos: `eventos`, `--demonstrar`, escrita interrompível com Ctrl-Break (desfeita) e Ctrl-C (adiado, depois `desfazer --tudo`), SHA-256 original de volta nos dois casos | **Verificado** na CLI, 10/11, por injeção (`--injetar`) |
+| Ctrl-C real entregue pelo Windows ao vetor de eventos | **Não verificado** (`AttachConsole`, erro 87, no ambiente do agente) |
+| Remoção física do dispositivo durante uma operação | **Só simulada**, por injeção |
+| Vetor de eventos na GUI | **Não existe** painel |
 | Journal da GUI gravado em arquivo | **Compilado, não exercitado na janela** |
 | NTFS e GPT | **Só sobre estruturas fabricadas** nos testes |
 | Ler a GPT, a partição EFI e o `C:` deste PC | **Não feito**: exige administrador |
@@ -1009,8 +1144,10 @@ Em ordem de importância para a avaliação:
    programa real (`--medir`) é ruidosa e distorce rajadas curtas.
 5. **Tempos do `bench` de E/S** vêm de um modelo de custo declarado, não de
    cronômetro.
-6. **Sem E/S assíncrona, DMA ou interrupção** no `master` (a frente de eventos
-   está pendente, seção 3.1).
+6. **Interrupção só por analogia em modo usuário** (seção 3.1): o vetor de
+   eventos não toca a IDT, a fronteira de instrução é explícita, o Ctrl-C real
+   do Windows não foi verificado e a remoção do dispositivo foi só simulada.
+   Não há E/S assíncrona nem DMA.
 7. **Não implementado**: descompressão LZNT1, leitura de diretórios e arquivos
    de ext4 (só o superbloco é lido, e por isso a imagem do Raspberry Pi não
    monta no Linux; os arquivos de firmware dela são stubs), exFAT, busca de
@@ -1024,7 +1161,8 @@ Em ordem de importância para a avaliação:
    multiprocessadores, overlay, partições estáticas e dinâmicas de memória,
    ACL do NTFS, HPFS, RTOS e Linux embarcado (`docs/ARQUITETURA.md` §7).
 10. **Extensões declaradas** na base didática: escalonamento de disco, RAID,
-    seek e latência, algoritmo ótimo, GPT, alinhamento, UEFI e wear leveling.
+    seek e latência, algoritmo ótimo, GPT, alinhamento, UEFI, wear leveling,
+    PARTUUID e superbloco ext4.
     Estão marcadas como "extensão", e não como conteúdo dos slides. Há dois
     tópicos marcados como "slide" cujo conteúdo vai além do slide: a segunda
     chance (slide 12) e a MFT com fixup (slide 16).
@@ -1047,11 +1185,10 @@ ext4 conferido contra as ferramentas reais do Linux.
 
 O trabalho também registra o que **não** foi feito: a escrita e a leitura em
 alvo físico, a validação da FAT32 e do NTFS contra um produtor independente e
-as frentes pendentes (interrupções e a religação do modo didático aos slides
-10 e 17). A revisão de segurança mostrou que a regra "estrutura inválida não
+as limitações da analogia de interrupção em modo usuário. A revisão de segurança mostrou que a regra "estrutura inválida não
 lança, relata" não estava garantida só por estar escrita: nove defeitos
-reais, cada um agora com um caso de teste. Esses pontos estão marcados neste rascunho e
-serão substituídos pela descrição real quando entrarem no `master`.
+reais, cada um agora com um caso de teste. O que falta verificar está marcado
+na seção 5.4.
 
 ---
 
