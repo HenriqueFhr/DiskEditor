@@ -163,9 +163,16 @@ struct SuperblocoExt4 {
     std::uint32_t inodeDoJournal{0};          ///< 0xE0  s_journal_inum
     std::array<std::uint8_t, 16> sementeDeHash{};  ///< 0xEC s_hash_seed
     std::uint8_t  versaoDeHashPadrao{0};      ///< 0xFC  s_def_hash_version
+    std::uint8_t  tipoDeCopiaDoJournal{0};    ///< 0xFD  s_jnl_backup_type (1 = blocos do i-node)
     std::uint16_t tamanhoDoDescritor{0};      ///< 0xFE  s_desc_size (0 = 32 bytes)
     std::uint32_t opcoesPadraoDeMontagem{0};  ///< 0x100 s_default_mount_opts
     std::uint32_t criacao{0};                 ///< 0x108 s_mkfs_time
+    /// 0x10C s_jnl_blocks: COPIA do mapa de blocos do i-node 8 (os 15 valores
+    /// de i_block[]) mais i_size alto e baixo. Se a tabela de i-nodes se
+    /// perder, o journal ainda e localizavel pelo superbloco. Com extents, o
+    /// primeiro valor comeca com 0xF30A, o numero magico do cabecalho da arvore
+    /// de extents - a alocacao indexada do ext4 aparece ate aqui.
+    std::array<std::uint32_t, 17> copiaDoJournal{};
     std::uint16_t extraIsizeMinimo{0};        ///< 0x15C s_min_extra_isize
     std::uint16_t extraIsizeDesejado{0};      ///< 0x15E s_want_extra_isize
     std::uint32_t sinalizadores{0};           ///< 0x160 s_flags

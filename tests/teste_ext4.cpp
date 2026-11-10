@@ -158,6 +158,14 @@ int main() {
         CONFERE(sb.checksumConfere);
     }
 
+    PROVA("s_jnl_blocks: copia do i_block[] do journal, cabecalho de extents 0xF30A") {
+        const auto sb = decodificarSuperblocoExt4(superblocoReal());
+        CONFERE_IGUAL(sb.tipoDeCopiaDoJournal, std::uint8_t{1});   // "inode blocks"
+        CONFERE_IGUAL(sb.copiaDoJournal[0] & 0xFFFFu, 0xF30Au);    // eh_magic
+        // s_jnl_blocks[16] = i_size baixo: 4 MiB ("Total journal size: 4096k").
+        CONFERE_IGUAL(sb.copiaDoJournal[16], 4u * 1024 * 1024);
+    }
+
     PROVA("magic errado: o superbloco e RECUSADO com ErroDeEstrutura") {
         auto v = superblocoReal();
         v[0x38] = std::byte{0x54};   // 0xEF54
@@ -180,10 +188,11 @@ int main() {
     }
 
     PROVA("codificar(decodificar(real)) reproduz a soma do mke2fs") {
-        // O codificador nao representa todos os campos (s_jnl_blocks, por
-        // exemplo), mas o mke2fs deixou zerados os que ele omite. Logo, o
-        // superbloco regravado tem de sair IGUAL ao real, byte a byte - e com
-        // isso a soma calculada pelo codificador tambem.
+        // Todo byte nao nulo que o mke2fs gravou neste superbloco esta num
+        // campo que a struct representa (inclusive s_jnl_backup_type e
+        // s_jnl_blocks, que a primeira versao do codificador omitia e que este
+        // caso pegou). Logo, o superbloco regravado tem de sair IGUAL ao real,
+        // byte a byte - e com isso a soma calculada pelo codificador tambem.
         const auto real = superblocoReal();
         const auto sb = decodificarSuperblocoExt4(real);
         const auto regravado = codificarSuperblocoExt4(sb);

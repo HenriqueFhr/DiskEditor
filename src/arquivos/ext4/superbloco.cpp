@@ -316,6 +316,10 @@ SuperblocoExt4 decodificarSuperblocoExt4(std::span<const std::byte> b,
     sb.blocosGdtReservados = leLe<std::uint16_t>(b, 0xCE);
     sb.inodeDoJournal = leLe<std::uint32_t>(b, 0xE0);
     sb.versaoDeHashPadrao = leLe<std::uint8_t>(b, 0xFC);
+    sb.tipoDeCopiaDoJournal = leLe<std::uint8_t>(b, 0xFD);
+    for (std::size_t i = 0; i < sb.copiaDoJournal.size(); ++i) {
+        sb.copiaDoJournal[i] = leLe<std::uint32_t>(b, 0x10C + 4 * i);
+    }
     sb.tamanhoDoDescritor = leLe<std::uint16_t>(b, 0xFE);
     sb.opcoesPadraoDeMontagem = leLe<std::uint32_t>(b, 0x100);
     sb.criacao = leLe<std::uint32_t>(b, 0x108);
@@ -501,6 +505,15 @@ std::vector<InfoVolume::Campo> descreverSuperblocoExt4(const SuperblocoExt4& sb)
                       "0x0C = user_xattr + acl"));
     c.push_back(campo("s_mkfs_time", 0x108, 4, dataHoraUnix(sb.criacao),
                       "quando o sistema de arquivos foi criado"));
+    c.push_back(campo("s_jnl_backup_type", 0xFD, 1, dec(sb.tipoDeCopiaDoJournal),
+                      sb.tipoDeCopiaDoJournal == 1
+                          ? "s_jnl_blocks guarda copia do i_block[] do journal"
+                          : "sem copia do mapa do journal"));
+    c.push_back(campo("s_jnl_blocks[0]", 0x10C, 4, hexa(sb.copiaDoJournal[0], 8),
+                      (sb.copiaDoJournal[0] & 0xFFFFu) == 0xF30Au
+                          ? "0xF30A nos 16 bits baixos: cabecalho de arvore de EXTENTS "
+                            "(a alocacao indexada do i-node 8)"
+                          : "copia dos ponteiros de bloco do i-node do journal"));
     c.push_back(campo("s_min_extra_isize", 0x15C, 2, dec(sb.extraIsizeMinimo), ""));
     c.push_back(campo("s_want_extra_isize", 0x15E, 2, dec(sb.extraIsizeDesejado), ""));
     c.push_back(campo("s_flags", 0x160, 4, hexa(sb.sinalizadores, 8),
@@ -577,6 +590,10 @@ std::vector<std::byte> codificarSuperblocoExt4(const SuperblocoExt4& sb) {
     escreveLe<std::uint16_t>(s, 0xCE, sb.blocosGdtReservados);
     escreveLe<std::uint32_t>(s, 0xE0, sb.inodeDoJournal);
     escreveLe<std::uint8_t>(s, 0xFC, sb.versaoDeHashPadrao);
+    escreveLe<std::uint8_t>(s, 0xFD, sb.tipoDeCopiaDoJournal);
+    for (std::size_t i = 0; i < sb.copiaDoJournal.size(); ++i) {
+        escreveLe<std::uint32_t>(s, 0x10C + 4 * i, sb.copiaDoJournal[i]);
+    }
     escreveLe<std::uint16_t>(s, 0xFE, sb.tamanhoDoDescritor);
     escreveLe<std::uint32_t>(s, 0x100, sb.opcoesPadraoDeMontagem);
     escreveLe<std::uint32_t>(s, 0x108, sb.criacao);
