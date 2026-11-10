@@ -199,7 +199,14 @@ struct SuperblocoExt4 {
     [[nodiscard]] std::uint64_t tamanhoDoBloco() const {
         return logDoTamanhoDoBloco <= 6 ? (1024ull << logDoTamanhoDoBloco) : 0;
     }
-    [[nodiscard]] std::uint64_t bytesTotais() const { return blocos * tamanhoDoBloco(); }
+    /// blocos x tamanho do bloco, SATURADO em 2^64 - 1: num superbloco forjado
+    /// (64bit com s_blocks_count_hi alto) o produto estouraria e daria um
+    /// tamanho pequeno, escondendo a incoerencia "maior que a particao".
+    [[nodiscard]] std::uint64_t bytesTotais() const {
+        const std::uint64_t bloco = tamanhoDoBloco();
+        if (bloco != 0 && blocos > ~std::uint64_t{0} / bloco) return ~std::uint64_t{0};
+        return blocos * bloco;
+    }
     /// Grupos de blocos: o ext divide o volume em grupos, cada um com o seu
     /// bitmap de blocos, bitmap de i-nodes e pedaco da tabela de i-nodes - a
     /// mesma ideia de localidade dos cilindros do FFS.

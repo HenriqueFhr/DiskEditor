@@ -47,9 +47,7 @@ function Registrar([string]$texto) {
     Add-Content -Encoding utf8 -Path $log -Value $texto
 }
 
-# Executa o disco-cli, registra a saida e devolve o codigo de saida. A pasta
-# de trabalho e a atual, porque o registro de desfazer de um disco fisico vai
-# para "PhysicalDriveN.desfazer.txt" na pasta atual.
+# Executa o disco-cli, registra a saida e devolve o codigo de saida.
 function Cli([string[]]$argumentos) {
     Registrar ''
     Registrar ('> disco-cli ' + ($argumentos -join ' '))
@@ -168,6 +166,12 @@ if ($Disco -lt 0) {
 Set-Disk -Number $Disco -IsOffline $true
 Set-Disk -Number $Disco -IsReadOnly $false
 $alvo = "\\.\PhysicalDrive$Disco"
+# O registro de desfazer de disco fisico fica em %LOCALAPPDATA%\DiskEditor e
+# leva o NUMERO do disco, que muda entre conexoes. Um registro velho de outra
+# execucao seria recusado pelo desfazer (o conteudo nao confere), mas comecar
+# limpo deixa o teste deterministico.
+$registro = Join-Path $env:LOCALAPPDATA "DiskEditor\PhysicalDrive$Disco.desfazer.txt"
+if (Test-Path $registro) { Remove-Item $registro -Force }
 
 try {
     # --------------------------------------------------------------- 2-3. leitura
@@ -201,7 +205,7 @@ try {
     Registrar "SHA-256 original ... $h0"
     $c = Cli @('editar', $alvo, "$lbaLivre", '0', 'DE', 'AD', 'BE', 'EF', '--escrita', '--sim', '--particao=1')
     Conferir 'a edicao em area livre e aceita (codigo 0)' ($c -eq 0)
-    Conferir 'o registro de desfazer foi gravado' (Test-Path (Join-Path $trabalho "PhysicalDrive$Disco.desfazer.txt"))
+    Conferir 'o registro de desfazer foi gravado' (Test-Path $registro)
     $h1 = HashDoDisco $Disco
     Registrar "SHA-256 editado .... $h1"
     Conferir 'o disco mudou' ($h1 -ne $h0)

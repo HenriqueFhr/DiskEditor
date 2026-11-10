@@ -274,5 +274,19 @@ int main() {
         if (soma) CONFERE(soma->observacao.find("confere") != std::string::npos);
     }
 
+    PROVA("superbloco forjado: o tamanho total satura em vez de estourar 64 bits") {
+        // 64bit com s_blocks_count_hi = 0x10000 e bloco de 64 KiB: 2^48 blocos
+        // x 2^16 bytes = 2^64, que estouraria para ZERO e esconderia o achado
+        // "declara mais que a particao".
+        SuperblocoExt4 sb;
+        sb.blocos = std::uint64_t{1} << 48;
+        sb.logDoTamanhoDoBloco = 6;
+        CONFERE_IGUAL(sb.tamanhoDoBloco(), std::uint64_t{65536});
+        CONFERE_IGUAL(sb.bytesTotais(), ~std::uint64_t{0});
+        sb.blocos = 4096;
+        sb.logDoTamanhoDoBloco = 2;
+        CONFERE_IGUAL(sb.bytesTotais(), std::uint64_t{16} * 1024 * 1024);
+    }
+
     return prova::resultado();
 }

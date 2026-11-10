@@ -125,17 +125,22 @@ int comandoParticoes(const Argumentos& args) {
             // FTL da memoria flash a ler e regravar um bloco inteiro a cada
             // escrita. E a ligacao concreta entre a unidade de sistemas
             // embarcados e a de gerencia de dispositivos.
-            const bool alinhada = p.alinhadaEm(2048);
-            std::printf("  alinhamento de 1 MiB ...... %s (LBA %% 2048 = %llu)\n",
+            // Quantos setores dao 1 MiB depende do tamanho do setor: 2048 com
+            // setor de 512 bytes, 256 num disco de setor nativo de 4 KiB.
+            const std::uint64_t setoresPorMiB =
+                std::max<std::uint64_t>(1, (1024u * 1024u) / std::max<std::uint64_t>(1, bps));
+            const bool alinhada = p.alinhadaEm(setoresPorMiB);
+            std::printf("  alinhamento de 1 MiB ...... %s (LBA %% %llu = %llu)\n",
                         alinhada ? "sim" : "NAO",
-                        static_cast<unsigned long long>(p.primeiroSetor % 2048));
+                        static_cast<unsigned long long>(setoresPorMiB),
+                        static_cast<unsigned long long>(p.primeiroSetor % setoresPorMiB));
             // O maior alinhamento em potencia de 2, ate 64 MiB: 1 MiB e o
             // padrao do Windows e do fdisk; o Raspberry Pi OS (pi-gen) alinha
             // a 4 MiB ate 03/2025 e a 8 MiB desde entao, para casar com blocos
             // de apagamento maiores dos cartoes SD.
             if (alinhada && p.primeiroSetor > 0) {
                 std::uint64_t mib = 1;
-                while (mib < 64 && p.alinhadaEm(2048 * mib * 2)) mib *= 2;
+                while (mib < 64 && p.alinhadaEm(setoresPorMiB * mib * 2)) mib *= 2;
                 std::printf("  maior alinhamento ......... %llu MiB\n",
                             static_cast<unsigned long long>(mib));
             }

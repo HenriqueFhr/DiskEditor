@@ -387,7 +387,7 @@ int comandoDesfazer(const Argumentos& argsOriginais) {
         imprimirDiferenca(atual, a.antes, a.primeiroSetor * bps, "no disco agora",
                           "restaurado do registro");
 
-        if (!pilha.desfazer->desfazer(a.id)) {
+        if (!pilha.desfazer->desfazer(a.id, args.temOpcao("forcar"))) {
             std::printf("  o registro nao desfez a anotacao %llu\n",
                         static_cast<unsigned long long>(a.id));
             continue;

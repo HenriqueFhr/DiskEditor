@@ -160,6 +160,28 @@ private:
     std::vector<std::byte> dados_;
 };
 
+/// Envolve outro dispositivo e, com `falhar` ligado, recusa toda escrita como
+/// um meio protegido contra gravacao. Serve para exercitar a retirada da
+/// anotacao quando a gravacao falha depois do write-ahead.
+class FalhaNaEscrita final : public disco::Dispositivo {
+public:
+    explicit FalhaNaEscrita(disco::DispositivoPtr abaixo) : abaixo_(std::move(abaixo)) {}
+    [[nodiscard]] const disco::InfoDispositivo& info() const override { return abaixo_->info(); }
+    void lerSetores(disco::Lba inicio, std::size_t quantidade, std::span<std::byte> destino,
+                    disco::Prioridade p) override {
+        abaixo_->lerSetores(inicio, quantidade, destino, p);
+    }
+    void escreverSetores(disco::Lba inicio, std::size_t quantidade,
+                         std::span<const std::byte> origem, disco::Prioridade p) override {
+        if (falhar) throw disco::ErroDeDispositivo("meio protegido contra gravacao (erro 19)");
+        abaixo_->escreverSetores(inicio, quantidade, origem, p);
+    }
+    bool falhar{false};
+
+private:
+    disco::DispositivoPtr abaixo_;
+};
+
 bool contemTrecho(const std::string& texto, const std::string& trecho) {
     return texto.find(trecho) != std::string::npos;
 }
@@ -855,8 +877,80 @@ int main() {
     PROVA("o caminho padrao do registro de um disco fisico e um arquivo valido") {
         CONFERE_IGUAL(disco::caminhoPadraoDoRegistro("teste.img"),
                       std::string("teste.img.desfazer.txt"));
-        CONFERE_IGUAL(disco::caminhoPadraoDoRegistro("\\\\.\\PhysicalDrive2"),
-                      std::string("PhysicalDrive2.desfazer.txt"));
+        const auto nome = [](const char* alvo) {
+            return std::filesystem::path(disco::caminhoPadraoDoRegistro(alvo))
+                .filename()
+                .string();
+        };
+        // Todas as grafias do mesmo disco dao o mesmo arquivo.
+        CONFERE_IGUAL(nome("\\\\.\\PhysicalDrive2"), std::string("PhysicalDrive2.desfazer.txt"));
+        CONFERE_IGUAL(nome("//./PhysicalDrive2"), std::string("PhysicalDrive2.desfazer.txt"));
+        CONFERE_IGUAL(nome("\\\\?\\PhysicalDrive2"), std::string("PhysicalDrive2.desfazer.txt"));
+        CONFERE_IGUAL(nome("\\\\.\\C:"), std::string("C.desfazer.txt"));
+        CONFERE_IGUAL(nome("\\\\.\\GLOBALROOT\\Device\\Harddisk2\\DR0"),
+                      std::string("GLOBALROOT_Device_Harddisk2_DR0.desfazer.txt"));
+        // E nenhum fica no espaco de dispositivos do Windows.
+        const auto completo = disco::caminhoPadraoDoRegistro("//./PhysicalDrive2");
+        CONFERE(completo.rfind("\\\\", 0) != 0 && completo.rfind("//", 0) != 0);
+    }
+
+    // ------------------------------- desfazer confere o disco antes de restaurar
+    PROVA("desfazer recusa quando o disco nao contem mais o 'depois' da anotacao") {
+        // O caso real: o registro "PhysicalDrive2.desfazer.txt" foi feito com o
+        // pendrive A e e carregado com o pendrive B, que recebeu o mesmo numero.
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_20.img");
+        auto meio = disco::abrirImagem(caminho, true);
+        disco::RegistroDeDesfazer reg(meio, configSemConfirmacao());
+        escrever(reg, 6, 1, setorAlteradoEm(6, {1, 2, 3}));
+
+        const auto outroConteudo = setorAlteradoEm(6, {100});
+        meio->escreverSetores(6, 1, outroConteudo, disco::Prioridade::Normal);   // por fora
+
+        CONFERE_LANCA(reg.desfazer(1), disco::EscritaNegada);
+        CONFERE(meio->ler(6, 1) == outroConteudo);          // nada foi restaurado
+        CONFERE_IGUAL(reg.desfazerTudo(), std::size_t{0});   // e o desfazerTudo pula
+        CONFERE(meio->ler(6, 1) == outroConteudo);
+
+        CONFERE(reg.desfazer(1, /*forcar=*/true));           // so com forcar
+        CONFERE(meio->ler(6, 1) == setorPadrao(6));
+    }
+
+    // --------------------------------- escrita que falha depois do write-ahead
+    PROVA("escrita que falha nao deixa anotacao fantasma no arquivo do registro") {
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_21.img");
+        const auto registro = prova::caminhoTemporario("diskeditor_teste_desfazer_21.txt");
+        std::filesystem::remove(registro);
+        auto falho = std::make_shared<FalhaNaEscrita>(disco::abrirImagem(caminho, true));
+        falho->falhar = true;
+        disco::RegistroDeDesfazer reg(falho, configSemConfirmacao(registro));
+
+        CONFERE_LANCA(escrever(reg, 4, 1, setorAlteradoEm(4, {0})), disco::ErroDeDispositivo);
+        CONFERE_IGUAL(reg.quantidadeDeAnotacoes(), std::size_t{0});
+        // O passo 4 gravou o arquivo com a anotacao; a falha o apagou.
+        CONFERE(!std::filesystem::exists(registro));
+    }
+
+    PROVA("escrita que falha com o historico cheio nao perde a anotacao mais antiga") {
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_22.img");
+        const auto registro = prova::caminhoTemporario("diskeditor_teste_desfazer_22.txt");
+        std::filesystem::remove(registro);
+        auto falho = std::make_shared<FalhaNaEscrita>(disco::abrirImagem(caminho, true));
+        auto cfg = configSemConfirmacao(registro);
+        cfg.limiteDeAnotacoes = 1;
+        disco::RegistroDeDesfazer reg(falho, cfg);
+
+        escrever(reg, 4, 1, setorAlteradoEm(4, {0}));        // anotacao 1, real
+        falho->falhar = true;
+        CONFERE_LANCA(escrever(reg, 5, 1, setorAlteradoEm(5, {0})), disco::ErroDeDispositivo);
+
+        // A anotacao 1 continua, em memoria e no arquivo, e ainda desfaz.
+        CONFERE_IGUAL(reg.quantidadeDeAnotacoes(), std::size_t{1});
+        disco::RegistroDeDesfazer outra(disco::abrirImagem(caminho, true),
+                                        configSemConfirmacao(registro));
+        outra.carregarRegistro();
+        CONFERE_IGUAL(outra.quantidadeDeAnotacoes(), std::size_t{1});
+        CONFERE(outra.desfazer(1));
+        CONFERE(outra.ler(4, 1) == setorPadrao(4));
     }
 
     PROVA("montarPilha sem meio lanca ErroDeDispositivo") {

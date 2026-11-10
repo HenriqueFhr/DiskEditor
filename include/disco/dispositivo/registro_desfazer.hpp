@@ -113,9 +113,16 @@ public:
     [[nodiscard]] std::size_t quantidadeDeAnotacoes() const;
     /// Desfaz a ultima escrita ainda nao desfeita. Devolve o que foi desfeito.
     [[nodiscard]] std::optional<AnotacaoDeEscrita> desfazerUltima();
-    /// Desfaz uma anotacao especifica pelo id.
-    bool desfazer(std::uint64_t id);
-    /// Desfaz tudo, da mais recente para a mais antiga.
+    /// Desfaz uma anotacao especifica pelo id. Devolve false se o id nao existe
+    /// ou ja foi desfeito. Antes de restaurar, confere que o disco ainda contem
+    /// o "depois" da anotacao; se nao contem, lanca EscritaNegada, salvo com
+    /// `forcar`. O disco ter mudado significa que alguem gravou por cima - ou
+    /// que o registro e de OUTRO disco que recebeu o mesmo numero
+    /// (PhysicalDriveN muda entre conexoes) - e restaurar o "antes" destruiria
+    /// dados que o registro nao conhece.
+    bool desfazer(std::uint64_t id, bool forcar = false);
+    /// Desfaz tudo, da mais recente para a mais antiga. As anotacoes cujo
+    /// "depois" nao esta mais no disco sao puladas (ver `desfazer`).
     std::size_t desfazerTudo();
 
     /// Releitura comparativa de uma anotacao: o disco ainda esta como ficou?
@@ -162,9 +169,12 @@ struct PilhaDeDispositivos {
     RegistroDeDesfazer::Config configDeDesfazer = {});
 
 /// Arquivo padrao do registro de desfazer de um alvo, o mesmo na CLI e na GUI.
-/// Imagem: "<imagem>.desfazer.txt", ao lado dela. Disco fisico
-/// ("\\.\PhysicalDrive2"): "PhysicalDrive2.desfazer.txt" na pasta atual, porque
-/// o nome do dispositivo + sufixo nao e um caminho de arquivo valido.
+/// Imagem: "<imagem>.desfazer.txt", ao lado dela. Disco fisico, em qualquer
+/// grafia ("\\.\PhysicalDrive2", "//./PhysicalDrive2", "\\.\C:"):
+/// "%LOCALAPPDATA%\DiskEditor\PhysicalDrive2.desfazer.txt", porque o nome do
+/// dispositivo + sufixo nao e um caminho de arquivo valido, e a pasta atual
+/// pode nao ser gravavel. O numero N muda entre conexoes; por isso o desfazer
+/// confere o conteudo do disco antes de restaurar.
 [[nodiscard]] std::string caminhoPadraoDoRegistro(const std::string& alvo);
 
 }  // namespace disco

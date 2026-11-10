@@ -371,6 +371,14 @@ DispositivoPtr abrirDiscoFisico(const std::string& caminho, bool permitirEscrita
     // a escrita e recusada: na duvida, o disco e tratado como o do sistema.
     if (permitirEscrita) {
         const int sistema = numeroDoDiscoDoSistema();
+        // Sem saber QUAL e o disco do sistema (volume do sistema em espacos de
+        // armazenamento ou disco dinamico, ambiente de recuperacao), qualquer
+        // disco pode ser ele: a escrita e recusada em todos.
+        if (sistema < 0) {
+            throw EscritaNegada("nao foi possivel identificar o disco do sistema neste "
+                                "computador; sem saber qual e, a escrita direta em disco "
+                                "fisico e recusada. Use um arquivo de imagem.");
+        }
         const int alvo = numeroDoDiscoDe(caminho);
         if (sistema >= 0 && alvo == sistema) {
             throw EscritaNegada("'" + caminho + "' pertence ao disco do sistema (disco " +

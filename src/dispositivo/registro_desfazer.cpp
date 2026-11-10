@@ -44,7 +44,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -174,13 +176,28 @@ struct RegistroDeDesfazer::Impl {
     std::uint64_t proximoId{1};
     Confirmador confirmador;
 
-    void salvar() const {
+    /// Tira uma anotacao do historico em memoria. Chamar com a trava na mao.
+    void retirar(std::uint64_t id) {
+        anotacoes.erase(std::remove_if(anotacoes.begin(), anotacoes.end(),
+                                       [id](const AnotacaoDeEscrita& a) { return a.id == id; }),
+                        anotacoes.end());
+    }
+
+    void salvar(bool mesmoVazio = false) const {
         if (cfg.arquivoDoRegistro.empty()) return;
         // Historico vazio nao sobrescreve arquivo nenhum. O registro existe
         // justamente para que o desfazer sobreviva ao fechamento do programa:
         // se abrir e fechar a sessao truncasse o arquivo, a sessao anterior
         // perderia o seu journal sem ter alterado um byte do disco.
-        if (anotacoes.empty()) return;
+        // A excecao e `mesmoVazio`: depois de retirar a anotacao de uma escrita
+        // que falhou, o arquivo (gravado no passo 4 com ela) e apagado.
+        if (anotacoes.empty()) {
+            if (mesmoVazio) {
+                std::error_code erro;
+                std::filesystem::remove(cfg.arquivoDoRegistro, erro);
+            }
+            return;
+        }
         std::ofstream saida(cfg.arquivoDoRegistro, std::ios::binary | std::ios::trunc);
         if (!saida) {
             throw ErroDeDispositivo("nao foi possivel gravar o registro de desfazer em '" +
@@ -304,38 +321,33 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
     // invalido, disco cheio - salvar() lanca e a escrita nao acontece. Na ordem
     // inversa, uma falha ao salvar deixaria o disco alterado sem nada que o
     // desfizesse, que e justamente o caso que o registro existe para evitar.
+    //
+    // O limite de anotacoes NAO e aplicado aqui: descartar a mais antiga antes
+    // de saber se esta escrita vai acontecer perderia, numa falha, o desfazer
+    // de uma escrita real. O descarte fica para o passo 7.
     const std::uint64_t id = anotacao.id;
     {
         std::lock_guard<std::mutex> trava(d->mtx);
         d->anotacoes.push_back(anotacao);
-        if (d->cfg.limiteDeAnotacoes > 0 &&
-            d->anotacoes.size() > d->cfg.limiteDeAnotacoes) {
-            d->anotacoes.erase(d->anotacoes.begin());
-        }
         try {
             d->salvar();
         } catch (...) {
-            d->anotacoes.erase(
-                std::remove_if(d->anotacoes.begin(), d->anotacoes.end(),
-                               [id](const AnotacaoDeEscrita& a) { return a.id == id; }),
-                d->anotacoes.end());
+            d->retirar(id);
             throw;
         }
     }
 
-    // 5. grava. Se a gravacao falhar, a anotacao sai do historico em memoria.
-    // O arquivo pode ficar com ela; o desfazer confere o conteudo atual antes
-    // de restaurar e recusa uma anotacao cujo "depois" nao esta no disco.
+    // 5. grava. Se a gravacao falhar, a anotacao sai do historico e o arquivo
+    // e regravado sem ela - inclusive quando ela era a unica, caso em que o
+    // arquivo e apagado: uma anotacao de escrita que nao aconteceu nao pode
+    // ficar no registro para ser desfeita depois.
     try {
         d->abaixo->escreverSetores(inicio, quantidade, origem, prioridade);
     } catch (...) {
         std::lock_guard<std::mutex> trava(d->mtx);
-        d->anotacoes.erase(
-            std::remove_if(d->anotacoes.begin(), d->anotacoes.end(),
-                           [id](const AnotacaoDeEscrita& a) { return a.id == id; }),
-            d->anotacoes.end());
+        d->retirar(id);
         try {
-            d->salvar();
+            d->salvar(/*mesmoVazio=*/true);
         } catch (...) {
             // a falha que importa e a da gravacao, relancada abaixo
         }
@@ -353,6 +365,11 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
         if (par.first == confere.end() && par.second == anotacao.depois.end()) {
             anotacao.verificada = true;
         } else {
+            // O disco ficou com OUTRA coisa. O "depois" da anotacao passa a ser o
+            // que o disco de fato contem: e esse o estado que o desfazer precisa
+            // reconhecer para restaurar o "antes" - que e justamente o que o
+            // operador quer quando a gravacao saiu errada.
+            anotacao.depois = confere;
             const auto offset = static_cast<std::size_t>(par.first - confere.begin());
             char msg[256];
             std::snprintf(msg, sizeof msg,
@@ -363,15 +380,33 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
         }
     }
 
-    // 7. registra o resultado da verificacao. A anotacao ja esta no registro
-    // desde o passo 4 - inclusive quando a verificacao falhou, porque e
-    // justamente nesse caso que o operador precisa do conteudo anterior.
-    if (anotacao.verificada) {
+    // 7. registra a verificacao e aplica o limite de anotacoes, so em memoria.
+    // A escrita ja aconteceu e a anotacao ja esta no arquivo desde o passo 4;
+    // regravar o arquivo aqui so mudaria a marca VERIFICADA, dobraria a E/S de
+    // cada escrita e, se falhasse, faria uma escrita bem-sucedida parecer
+    // falha. O arquivo recebe a marca e o descarte na proxima gravacao (a
+    // proxima escrita, um desfazer ou salvarRegistro()).
+    {
         std::lock_guard<std::mutex> trava(d->mtx);
         for (AnotacaoDeEscrita& a : d->anotacoes) {
-            if (a.id == id) a.verificada = true;
+            if (a.id == id) {
+                a.verificada = anotacao.verificada;
+                a.depois = anotacao.depois;
+            }
         }
-        d->salvar();
+        if (d->cfg.limiteDeAnotacoes > 0 &&
+            d->anotacoes.size() > d->cfg.limiteDeAnotacoes) {
+            d->anotacoes.erase(d->anotacoes.begin());
+        }
+        // Na divergencia o "depois" mudou, e o arquivo precisa dele para que o
+        // desfazer funcione numa proxima sessao. Melhor esforco: a escrita ja
+        // aconteceu e o erro que importa e o da divergencia, lancado abaixo.
+        if (!divergencia.empty()) {
+            try {
+                d->salvar();
+            } catch (...) {
+            }
+        }
     }
 
     if (!divergencia.empty()) throw ErroDeDispositivo(divergencia);
@@ -440,10 +475,11 @@ std::optional<AnotacaoDeEscrita> RegistroDeDesfazer::desfazerUltima() {
     return std::nullopt;
 }
 
-bool RegistroDeDesfazer::desfazer(std::uint64_t id) {
+bool RegistroDeDesfazer::desfazer(std::uint64_t id, bool forcar) {
     Lba inicio = 0;
     std::size_t quantidade = 0;
     std::vector<std::byte> antes;
+    std::vector<std::byte> depois;
     {
         std::lock_guard<std::mutex> trava(d->mtx);
         const auto it = std::find_if(d->anotacoes.begin(), d->anotacoes.end(),
@@ -454,9 +490,29 @@ bool RegistroDeDesfazer::desfazer(std::uint64_t id) {
         inicio = it->primeiroSetor;
         quantidade = it->quantidadeDeSetores;
         antes = it->antes;
+        depois = it->depois;
     }
 
     exigePermissaoDeEscrita();
+    exigeSetoresValidos(inicio, quantidade);
+
+    // O disco ainda esta como a escrita o deixou? E a cautela de um journal
+    // real, que so desfaz transacoes cujo estado reconhece. Sem ela, um
+    // registro carregado de arquivo seria aplicado as cegas: a outro disco que
+    // recebeu o mesmo numero PhysicalDriveN, ou por cima de uma escrita
+    // posterior feita por outra ferramenta.
+    if (!forcar) {
+        std::vector<std::byte> atual(quantidade * bytesPorSetor());
+        d->abaixo->lerSetores(inicio, quantidade, atual, Prioridade::Interativa);
+        if (atual != depois) {
+            throw EscritaNegada(
+                "desfazer recusado para a anotacao " + std::to_string(id) +
+                ": o disco nao contem mais o que essa escrita deixou (LBA " +
+                std::to_string(inicio) +
+                "). Alguem gravou por cima, ou o registro e de outro disco; "
+                "restaurar agora destruiria dados que o registro nao conhece");
+        }
+    }
     // O desfazer vai direto ao dispositivo de baixo, sem passar pelas
     // protecoes nem pela confirmacao: restaurar o conteudo original de uma
     // faixa NAO pode ser recusado por ela ser vital - e exatamente a faixa
@@ -485,7 +541,11 @@ std::size_t RegistroDeDesfazer::desfazerTudo() {
     // Da mais recente para a mais antiga: se duas escritas tocaram o mesmo
     // setor, so essa ordem reconstroi o conteudo inicial.
     for (const std::uint64_t id : pendentes) {
-        if (desfazer(id)) ++feitas;
+        try {
+            if (desfazer(id)) ++feitas;
+        } catch (const EscritaNegada&) {
+            // O disco mudou por cima desta anotacao: pula, sem restaurar.
+        }
     }
     return feitas;
 }
@@ -602,11 +662,39 @@ void RegistroDeDesfazer::carregarRegistro() {
 }
 
 std::string caminhoPadraoDoRegistro(const std::string& alvo) {
-    const std::string prefixo = "\\\\.\\";
-    if (alvo.rfind(prefixo, 0) == 0) {
-        return alvo.substr(prefixo.size()) + ".desfazer.txt";
+    // Um caminho de DISPOSITIVO comeca por duas barras, em qualquer grafia que
+    // o Windows aceite: \\.\PhysicalDrive2, //./PhysicalDrive2, \\?\...,
+    // \\.\C:, \\.\GLOBALROOT\Device\Harddisk2\DR0. Nenhuma delas + sufixo e um
+    // arquivo gravavel, entao o nome do registro e o nome do dispositivo com
+    // os separadores trocados por '_'.
+    const auto ehBarra = [](char c) { return c == '\\' || c == '/'; };
+    const bool dispositivo = alvo.size() >= 2 && ehBarra(alvo[0]) && ehBarra(alvo[1]);
+    if (!dispositivo) return alvo + ".desfazer.txt";
+
+    std::size_t i = 0;
+    while (i < alvo.size() && (ehBarra(alvo[i]) || alvo[i] == '.' || alvo[i] == '?')) ++i;
+    std::string nome;
+    for (; i < alvo.size(); ++i) {
+        const char c = alvo[i];
+        const bool proibido = ehBarra(c) || c == ':' || c == '*' || c == '?' || c == '"' ||
+                              c == '<' || c == '>' || c == '|';
+        nome += proibido ? '_' : c;
     }
-    return alvo + ".desfazer.txt";
+    while (!nome.empty() && nome.back() == '_') nome.pop_back();
+    if (nome.empty()) nome = "dispositivo";
+
+    // A pasta e FIXA e sempre gravavel pelo usuario: %LOCALAPPDATA%\DiskEditor.
+    // A pasta atual nao serve: a GUI aberta por um atalho pode ter como pasta
+    // atual C:\Windows\System32, e com o registro gravado ANTES do setor uma
+    // pasta sem permissao faria toda escrita falhar. CLI e GUI usam a mesma.
+    std::filesystem::path pasta;
+    if (const char* local = std::getenv("LOCALAPPDATA"); local != nullptr && *local != '\0') {
+        pasta = std::filesystem::path(local) / "DiskEditor";
+        std::error_code erro;
+        std::filesystem::create_directories(pasta, erro);
+        if (erro) pasta.clear();
+    }
+    return (pasta / (nome + ".desfazer.txt")).string();
 }
 
 // ---------------------------------------------------------------------------
