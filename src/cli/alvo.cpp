@@ -127,6 +127,16 @@ VolumeAberto montarDaLinhaDeComando(const Argumentos& args,
 
     aberto.sistema = montar(aberto.dispositivo);
     if (!aberto.sistema) {
+        // O ext2/3/4 e reconhecido (0xEF53 no byte 1024), mas o programa so le
+        // o superbloco dele: dizer isso e mais honesto que "desconhecido".
+        if (particao->palpite == PalpiteDeSistemaDeArquivos::Ext2Ext3Ext4) {
+            throw ErroDeEstrutura(
+                "a particao " + std::to_string(aberto.numeroDaParticao) +
+                " e ext2/ext3/ext4 (0xEF53 no byte 1024). O DiskEditor le SOMENTE o "
+                "superbloco do ext4 - nao percorre diretorios nem le arquivos. Use "
+                "'superbloco <alvo> --particao=" +
+                std::to_string(aberto.numeroDaParticao) + "'");
+        }
         throw ErroDeEstrutura(
             "nenhum sistema de arquivos reconhecido na particao " +
             std::to_string(aberto.numeroDaParticao) +

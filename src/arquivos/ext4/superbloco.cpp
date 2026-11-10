@@ -499,16 +499,16 @@ std::vector<InfoVolume::Campo> descreverSuperblocoExt4(const SuperblocoExt4& sb)
                                              : "i-node do JOURNAL (normalmente 8)"));
     c.push_back(campo("s_def_hash_version", 0xFC, 1, dec(sb.versaoDeHashPadrao),
                       "hash dos diretorios indexados (1 = half_md4)"));
+    c.push_back(campo("s_jnl_backup_type", 0xFD, 1, dec(sb.tipoDeCopiaDoJournal),
+                      sb.tipoDeCopiaDoJournal == 1
+                          ? "s_jnl_blocks guarda copia do i_block[] do journal"
+                          : "sem copia do mapa do journal"));
     c.push_back(campo("s_desc_size", 0xFE, 2, dec(sb.tamanhoDoDescritor),
                       "tamanho do descritor de grupo; 0 = 32 bytes (sem 64bit)"));
     c.push_back(campo("s_default_mount_opts", 0x100, 4, hexa(sb.opcoesPadraoDeMontagem, 8),
                       "0x0C = user_xattr + acl"));
     c.push_back(campo("s_mkfs_time", 0x108, 4, dataHoraUnix(sb.criacao),
                       "quando o sistema de arquivos foi criado"));
-    c.push_back(campo("s_jnl_backup_type", 0xFD, 1, dec(sb.tipoDeCopiaDoJournal),
-                      sb.tipoDeCopiaDoJournal == 1
-                          ? "s_jnl_blocks guarda copia do i_block[] do journal"
-                          : "sem copia do mapa do journal"));
     c.push_back(campo("s_jnl_blocks[0]", 0x10C, 4, hexa(sb.copiaDoJournal[0], 8),
                       (sb.copiaDoJournal[0] & 0xFFFFu) == 0xF30Au
                           ? "0xF30A nos 16 bits baixos: cabecalho de arvore de EXTENTS "
