@@ -294,6 +294,16 @@ std::vector<ProcessoDeCpu> medirCarga(const Argumentos& argsOriginais, double& n
     std::vector<ProcessoDeCpu> carga;
     for (const auto& m : medidas) carga.push_back(paraProcesso(m, grupos, nsPorUnidade));
 
+    // A conversao para u.t. inteiras distorce as rajadas curtas: uma rajada de
+    // poucos microssegundos vira 1 u.t. inteira. A tabela mostra o quanto.
+    std::printf("\n  %-8s %22s %22s\n", "tarefa", "CPU u.t. medida/simul.",
+                "E/S u.t. medida/simul.");
+    for (std::size_t i = 0; i < medidas.size(); ++i) {
+        std::printf("  %-8s %13.2f / %-6u %13.2f / %-6u\n", medidas[i].nome.c_str(),
+                    static_cast<double>(medidas[i].nsDeCpu) / nsPorUnidade, carga[i].totalDeCpu(),
+                    static_cast<double>(medidas[i].nsDeEs) / nsPorUnidade, carga[i].totalDeEs());
+    }
+
     std::printf(
         "\n  1 u.t. = %.1f us. As linhas de tempo foram agregadas em ate %zu pares (E/S, CPU)\n"
         "  por tarefa, somando trechos consecutivos; rajadas abaixo de 1 u.t. viram 1 u.t.\n"
