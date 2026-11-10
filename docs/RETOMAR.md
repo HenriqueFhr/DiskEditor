@@ -123,20 +123,10 @@ painéis na GUI e 115 tópicos no modo didático (105 dos slides, 10 de extensã
    somente leitura. A saída vai para `teste-alvo-fisico.log`.
 2. **Depois, com `-Disco N`, num pendrive** já formatado em FAT32. Confira o
    número do disco em `disco-cli discos` antes, e nunca use o do sistema.
-3. **Verificar o Ctrl-C real** no vetor de eventos: rodar
-   `disco-cli eventos demo.img --escrita --escrever=6000 -n 64 --pausa=200`
-   num console de verdade e apertar Ctrl-C e, em outra vez, Ctrl-Break.
-   Esperado: com Ctrl-C a escrita termina e só depois o evento é atendido; com
-   Ctrl-Break ela é desfeita. A escrita é real: use uma imagem de ensaio e, no
-   fim, `disco-cli desfazer demo.img --escrita --tudo`. No ambiente do agente,
-   `AttachConsole` falhou com erro 87.
-4. **Abrir o painel "Escalonador de CPU" na GUI** e conferir na tela; ele só
-   foi compilado. Aproveitar para exercitar o journal da GUI (editar, fechar,
-   reabrir, desfazer), também nunca feito na janela.
-5. **Revisar `docs/RELATORIO_FINAL.md` antes da entrega**: conferir as
+3. **Revisar `docs/RELATORIO_FINAL.md` antes da entrega**: conferir as
    contagens contra a versão final, trocar o PENDENTE do alvo físico pelo
    resultado do passo 1 e reler as ressalvas.
-6. Ensaiar o roteiro de 20 min, que foi reorganizado em 10/11 para incluir
+4. Ensaiar o roteiro de 20 min, que foi reorganizado em 10/11 para incluir
    interrupção, escalonamento de CPU e o cartão do Pi
    (`docs/ROTEIRO_APRESENTACAO.md`).
 

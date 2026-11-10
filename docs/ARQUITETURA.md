@@ -324,7 +324,7 @@ Resumo de onde cada unidade aparece **em código executável**:
 | 3 | Endereço lógico × físico, relocação | `lbaDoCluster()`: `LBA = base + (cluster − primeiro) × setores_por_cluster` |
 | 4, 5 | Concorrência, ocupação 30% × 90% | `GerenciadorDeTarefas` em modo monotarefa × multitarefa, com ocupação medida |
 | 5 | Buffering | Leitura em blocos de vários setores e o cache de setores como buffer. DMA e E/S assíncrona (`OVERLAPPED`) **não** estão no programa: a leitura do disco físico é síncrona (`ReadFile` sem `OVERLAPPED`) |
-| 5 | Interrupção × exceção, vetor de interrupção, máscara, prioridade, os cinco passos | `DespachanteDeEventos` (vetor de 10 entradas, pendentes, máscara, `SecaoSemInterrupcoes`), `escreverComInterrupcoes` (Ctrl-C adiado, Ctrl-Break desfaz a escrita) e as sondas; comando `eventos`. É uma analogia em modo usuário: não toca a IDT, a fronteira de instrução é explícita e o Ctrl-C real do Windows não foi verificado |
+| 5 | Interrupção × exceção, vetor de interrupção, máscara, prioridade, os cinco passos | `DespachanteDeEventos` (vetor de 10 entradas, pendentes, máscara, `SecaoSemInterrupcoes`), `escreverComInterrupcoes` (Ctrl-C adiado, Ctrl-Break desfaz a escrita) e as sondas; comando `eventos`. É uma analogia em modo usuário: não toca a IDT e a fronteira de instrução é explícita. Ctrl-C e Ctrl-Break reais do Windows conferidos em 10/11 |
 | 7, 8 | PCB, estados, transições, árvore de processos | `DescritorDeTarefa` e o registro de `dispatch`/`timerunout`/`wakeup` |
 | 8, 9 | Exclusão mútua, produtor/consumidor, semáforos | `Semaforo`, `FilaLimitada`, `TravaDeGiro` (test-and-set, para comparação) |
 | 9 | Deadlock, Coffman, banqueiro, redução de grafo | `GerenciadorDeTravas`, `Banqueiro` |

@@ -60,9 +60,8 @@ isolados: eles são **a infraestrutura que o programa usa**.
 leitura exige administrador) e nunca escreveu em pendrive ou VHD (toda escrita
 verificada foi em `.img`). O script que faz isso existe
 (`scripts/teste-alvo-fisico.ps1`), mas **não foi executado**. Do ext4 só se lê o
-superbloco; a descompressão LZNT1 não existe. O Ctrl-C entregue pelo Windows ao
-vetor de eventos não foi verificado, e o painel de CPU da GUI nunca foi aberto
-na tela.
+superbloco; a descompressão LZNT1 não existe. A remoção física de um pendrive
+durante uma operação foi só simulada.
 
 ---
 
@@ -412,7 +411,7 @@ qualquer rajada degenerando em FIFO, starvation e o fim dela com
 envelhecimento, custo de troca, CPU ociosa no Gantt, invariantes em todas as
 políticas e cargas, leitura de carga em texto com erro por linha.
 
-**GUI:** o painel foi **compilado, mas nunca aberto na tela**.
+**GUI:** o painel foi conferido na tela em 10/11 e mostra o mesmo Gantt e as mesmas médias da CLI.
 
 ### 3.6 `DespachanteDeEventos` — o vetor de interrupção (slide 05)
 
@@ -516,9 +515,10 @@ Ctrl-C chega com a escrita parada no meio), meio removido durante a escrita
 (o desfazer também falha e o relato diz), escrita recusada na metade por faixa
 protegida e as sondas sobre GPT, MBR, FAT32 e NTFS com defeitos fabricados.
 
-**O que não foi verificado:** o Ctrl-C **real** entregue pelo Windows (no
-ambiente do agente, `AttachConsole` falhou com erro 87) e a remoção **física**
-de um pendrive; as duas foram exercitadas só por injeção. Não há painel na GUI.
+**Ctrl-C real.** Em 10/11 o Ctrl-C e o Ctrl-Break foram entregues **pelo Windows** a um `disco-cli eventos --escrever` rodando num console próprio: um programa auxiliar se ligou a esse console (`AttachConsole`) e gerou o evento com `GenerateConsoleCtrlEvent`, o mesmo evento que o console produz quando a tecla é apertada. O registro mostrou `CTRL_C_EVENT entregue pelo Windows`: o Ctrl-C ficou adiado e a escrita terminou (8 de 8 unidades); e `CTRL_BREAK_EVENT entregue pelo Windows`: a escrita foi abortada na unidade 2, as 2 unidades gravadas foram desfeitas e o SHA-256 da imagem ficou idêntico ao original. O erro 87 que os agentes tinham visto vinha de os terminais deles não terem console real.
+
+**O que não foi verificado:** a remoção **física** de um pendrive durante a
+escrita, exercitada só por injeção. Não há painel na GUI.
 
 ---
 
@@ -1121,8 +1121,9 @@ Depois de gravar, relê o meio **por baixo do cache**. O journal fica em
 - **Janela:** Win32 + OpenGL 3 com painéis ancoráveis (`aplicativo.cpp`).
 - **Treze painéis:** dispositivo, partições, navegação, clusters, mapa,
   hexadecimal, cache, escalonador, escalonador de CPU, tarefas, travas, desfazer
-  e ajuda. O de CPU (`painel_escalonador_cpu.cpp`) foi **compilado, mas nunca
-  aberto na tela**. Não há painel para o vetor de eventos.
+  e ajuda. O de CPU (`painel_escalonador_cpu.cpp`) foi aberto na tela em 10/11:
+  o Gantt e a tabela batem com `cpu` na CLI. Não há painel para o vetor de
+  eventos.
 - **`Sessao`** (`sessao.cpp`) é o estado compartilhado. Ao trocar de alvo,
   **cancela e espera** as tarefas antes de destruir o dispositivo
   (`:7-15`), para evitar uso de memória liberada.
@@ -1309,12 +1310,12 @@ imagens-base do fuzzer.
 | Enumeração de discos sem privilégio | **Verificado** no PC real |
 | Leitura de setor recusada sem elevação | **Verificado** (`PROJETO_DISKEDITOR.md` §9.1, e de novo em 10/11: "Access is denied. (erro 5)", código 2) |
 | GUI aberta e funcional, doze painéis originais | **Verificado na tela** (commit `e2d8645`) |
-| Painel "Escalonador de CPU" | **Compilado, nunca aberto na tela** |
-| Journal da GUI gravado em arquivo | **Compilado, não exercitado na janela** |
+| Painel "Escalonador de CPU" | **Verificado na tela** (10/11): Gantt P1..P5 em 0, 8, 12, 21, 26, 28 e médias 17,00 / 11,40, iguais à CLI. A primeira abertura revelou um defeito (o painel abria com ~30 px de largura, por não estar no arranjo padrão), corrigido |
+| Journal da GUI gravado em arquivo | **Verificado na tela** (10/11): byte do LBA 3000 editado e gravado pela GUI, janela fechada e reaberta, "desfazer a última" no painel, SHA-256 da imagem idêntico ao original |
 | Escalonamento de CPU: `cpu --comparar`, starvation com e sem envelhecimento, `cpu-io` | **Verificado** na CLI (10/11) |
 | `cpu --medir` separando CPU-bound de I/O-bound | **Ruidoso**: o CRC32 deu 46,9%, 54,5%, 73,3% e 60,1% de E/S em quatro execuções |
 | Vetor de eventos: `eventos`, `--demonstrar`, escrita interrompível com Ctrl-Break (desfeita) e com Ctrl-C (adiado, depois `desfazer --tudo`), SHA-256 original de volta | **Verificado** na CLI (10/11), **por injeção** (`--injetar`) |
-| Ctrl-C real entregue pelo Windows | **Não verificado**: no ambiente do agente `AttachConsole` falhou com erro 87; o teste usa `simularSinal`, que chama a mesma rotina |
+| Ctrl-C e Ctrl-Break reais entregues pelo Windows | **Verificado** (10/11): `CTRL_C_EVENT` adiado e a escrita concluída; `CTRL_BREAK_EVENT` abortou e desfez, SHA-256 original. Entregues por `GenerateConsoleCtrlEvent` a um console próprio, não por tecla física |
 | Remoção física do dispositivo durante uma operação | **Só simulada**, por injeção |
 | Imagem do cartão do Pi: bootfs no LBA 16384, `particoes --detalhe` com "maior alinhamento 8 MiB" (4 MiB com `--alinhamento=4`), PARTUUID coerente com o `cmdline.txt`, crc32c do superbloco | **Verificado** na CLI (10/11) |
 | Leitor de superbloco contra `mke2fs`, `dumpe2fs` e `blkid` reais | **Verificado no WSL** por quem desenvolveu a frente (commit `7de9e59`); não repetido |
@@ -1719,10 +1720,9 @@ conteúdo guardado antes. Nos dois casos o meio fica todo antigo ou todo novo.
 
 **Você testou o Ctrl-C de verdade?**
 
-Não. As demonstrações usam `--injetar`, e o teste usa `simularSinal`, que
-executa a mesma rotina que o Windows chamaria. No ambiente do agente,
-`AttachConsole` falhou com erro 87, e um Ctrl-C real atingiria também o
-`ctest`. A remoção física do pendrive também foi só simulada.
+Sim. Em 10/11 o Ctrl-C e o Ctrl-Break foram entregues **pelo Windows** a um `disco-cli eventos --escrever` rodando num console próprio: um programa auxiliar se ligou a esse console (`AttachConsole`) e gerou o evento com `GenerateConsoleCtrlEvent`, o mesmo evento que o console produz quando a tecla é apertada. O registro mostrou `CTRL_C_EVENT entregue pelo Windows`: o Ctrl-C ficou adiado e a escrita terminou (8 de 8 unidades); e `CTRL_BREAK_EVENT entregue pelo Windows`: a escrita foi abortada na unidade 2, as 2 unidades gravadas foram desfeitas e o SHA-256 da imagem ficou idêntico ao original. O erro 87 que os agentes tinham visto vinha de os terminais deles não terem console real. Os testes automáticos continuam usando
+`simularSinal`, porque um Ctrl-C real atingiria também o `ctest`. A remoção
+física do pendrive foi só simulada.
 
 **E DMA, E/S assíncrona?**
 
@@ -1766,7 +1766,10 @@ média 13,0.
 
 **O painel da GUI funciona?**
 
-Foi compilado, mas nunca aberto na tela. A demonstração é pela CLI.
+Sim, conferido na tela em 10/11: o Gantt e a tabela batem com a CLI. A
+primeira abertura mostrou um defeito, o painel abria com uns 30 pixels de
+largura porque não estava no arranjo padrão de painéis; foi corrigido dando a
+todo painel novo um tamanho inicial.
 
 ### Sobre o cartão SD do Raspberry Pi e o ext4
 

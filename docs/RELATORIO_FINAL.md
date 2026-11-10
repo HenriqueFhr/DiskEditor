@@ -286,11 +286,15 @@ sobre os alvos fabricados com defeito.
 
 **Ressalvas.**
 
-- **O Ctrl-C entregue pelo Windows não foi verificado.** As demonstrações
-  acima usam `--injetar`, e o teste usa `LigacaoDoConsole::simularSinal`, que
-  executa a mesma rotina que o Windows chamaria. Gerar um Ctrl-C real no
-  ambiente do agente falhou (`AttachConsole`, erro 87), e um Ctrl-C de
-  verdade atingiria todos os processos do console, inclusive o `ctest`.
+- **Ctrl-C e Ctrl-Break reais foram verificados em 10/11.** Um programa
+  auxiliar se ligou ao console de um `disco-cli eventos --escrever` e gerou o
+  evento com `GenerateConsoleCtrlEvent`, o mesmo que o console produz quando a
+  tecla é apertada. O registro mostrou `CTRL_C_EVENT entregue pelo Windows`
+  (adiado, escrita concluída, 8 de 8) e `CTRL_BREAK_EVENT entregue pelo
+  Windows` (escrita abortada na unidade 2, 2 unidades desfeitas, SHA-256
+  original). Os testes automáticos seguem usando
+  `LigacaoDoConsole::simularSinal`, porque um Ctrl-C real atingiria também o
+  `ctest`.
 - **A remoção física do dispositivo só foi simulada**, por injeção; nenhum
   pendrive foi arrancado durante uma operação.
 - **Não há painel na GUI** para o vetor de eventos; a demonstração é só pela
@@ -435,8 +439,11 @@ dela com envelhecimento, custo de troca de contexto, CPU ociosa no Gantt,
 invariantes em todas as políticas e cargas, leitura de carga em texto com erro
 por linha.
 
-**GUI.** O painel "Escalonador de CPU" foi **compilado, mas não aberto na
-tela**. Não há verificação visual dele.
+**GUI.** O painel "Escalonador de CPU" foi conferido na tela em 10/11: o Gantt
+(P1 a P5 nos instantes 0, 8, 12, 21, 26 e 28) e as médias (turnaround 17,00,
+espera 11,40) batem com o comando `cpu`. A primeira abertura revelou um
+defeito, corrigido: o painel abria com uns 30 pixels de largura por não estar
+no arranjo padrão de painéis.
 
 **Modo didático.** Os tópicos do slide 10 (FIFO, SJF e SRTF, circular,
 prioridades, múltiplas filas, turnaround e espera, quantum) apontam para o
@@ -1119,12 +1126,12 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 | Enumeração de discos sem privilégio | **Verificado** no PC real |
 | Leitura de setor recusada sem elevação (erro 5) | **Verificado** no PC real, 10/11 |
 | GUI aberta e funcional, 12 painéis originais | **Verificado na tela** (commit `e2d8645`) |
-| Painel "Escalonador de CPU" | **Compilado, não aberto na tela** |
+| Painel "Escalonador de CPU" | **Verificado na tela** (10/11), igual à CLI; defeito de largura achado e corrigido |
 | Vetor de eventos: `eventos`, `--demonstrar`, escrita interrompível com Ctrl-Break (desfeita) e Ctrl-C (adiado, depois `desfazer --tudo`), SHA-256 original de volta nos dois casos | **Verificado** na CLI, 10/11, por injeção (`--injetar`) |
-| Ctrl-C real entregue pelo Windows ao vetor de eventos | **Não verificado** (`AttachConsole`, erro 87, no ambiente do agente) |
+| Ctrl-C e Ctrl-Break reais entregues pelo Windows ao vetor de eventos | **Verificado** (10/11), por `GenerateConsoleCtrlEvent` a um console próprio: Ctrl-C adiado, Ctrl-Break desfez com SHA-256 original |
 | Remoção física do dispositivo durante uma operação | **Só simulada**, por injeção |
 | Vetor de eventos na GUI | **Não existe** painel |
-| Journal da GUI gravado em arquivo | **Compilado, não exercitado na janela** |
+| Journal da GUI gravado em arquivo | **Verificado na tela** (10/11): editar e gravar pela GUI, fechar, reabrir, "desfazer a última", SHA-256 original |
 | NTFS e GPT | **Só sobre estruturas fabricadas** nos testes |
 | Ler a GPT, a partição EFI e o `C:` deste PC | **Não feito**: exige administrador |
 | Escrever em pendrive ou VHD | **Não feito** |
@@ -1161,8 +1168,8 @@ Em ordem de importância para a avaliação:
 5. **Tempos do `bench` de E/S** vêm de um modelo de custo declarado, não de
    cronômetro.
 6. **Interrupção só por analogia em modo usuário** (seção 3.1): o vetor de
-   eventos não toca a IDT, a fronteira de instrução é explícita, o Ctrl-C real
-   do Windows não foi verificado e a remoção do dispositivo foi só simulada.
+   eventos não toca a IDT, a fronteira de instrução é explícita e a remoção do
+   dispositivo foi só simulada.
    Não há E/S assíncrona nem DMA.
 7. **Não implementado**: descompressão LZNT1, leitura de diretórios e arquivos
    de ext4 (só o superbloco é lido, e por isso a imagem do Raspberry Pi não

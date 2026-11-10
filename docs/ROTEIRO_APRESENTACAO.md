@@ -374,8 +374,9 @@ motivo: evento nao mascaravel antes da unidade 3
   Ctrl-Break é não mascarável: aborta e **desfaz** o que já foi gravado. O
   SHA-256 continua o original."
 - **Dizer sem ser perguntado:** "É uma analogia em modo usuário. Não toca a
-  IDT, a fronteira de instrução é um ponto que a operação chama, e o evento
-  aqui foi **injetado**: o Ctrl-C real do Windows não foi verificado."
+  IDT, e a fronteira de instrução é um ponto que a operação chama. Aqui o
+  evento foi injetado para caber no tempo, mas o Ctrl-C e o Ctrl-Break reais,
+  entregues pelo Windows, também foram conferidos."
 
 ---
 
@@ -556,8 +557,6 @@ soma de verificacao ........ confere (crc32c)
     e nunca escreveu em pendrive ou VHD; o script que faz as duas coisas
     (`scripts/teste-alvo-fisico.ps1`) está pronto, mas não foi executado;
   - do ext4 só se lê o superbloco, e a imagem do Pi não monta no Linux;
-  - o Ctrl-C real do Windows não foi verificado no vetor de eventos, e o
-    painel de CPU da GUI nunca foi aberto na tela;
   - a descompressão LZNT1 não existe: arquivo comprimido é reconhecido e a
     leitura é recusada, em vez de devolver bytes errados."
 - "**Como sei que o leitor está certo sem o disco real?** Fabrico FAT32 e NTFS
@@ -590,7 +589,7 @@ soma de verificacao ........ confere (crc32c)
 | Sem tempo | Corte a parte 9 e reduza a 7; mantenha 3, 6, 6b e 7, que são as mais fortes |
 | `eventos` sai com código 3 | É o esperado: 3 significa "escrita desfeita". Confira o SHA-256 |
 | `imagem-rpi` diz "ja existe" | `Remove-Item rpi.img` e repita |
-| Perguntam do Ctrl-C de verdade | Seja honesto: as demonstrações injetam o evento; o Ctrl-C entregue pelo Windows não foi verificado (seção 11 do guia) |
+| Perguntam do Ctrl-C de verdade | Foi conferido em 10/11: o Windows entregou `CTRL_C_EVENT` (adiado, escrita concluída) e `CTRL_BREAK_EVENT` (escrita desfeita, SHA-256 original) a um console próprio, por `GenerateConsoleCtrlEvent`. A demonstração injeta só para caber no tempo (seção 11 do guia) |
 | Perguntam do disco real | Seja honesto: não foi lido. Mostre `RETOMAR.md` §5 com os comandos exatos e o resultado esperado (GPT com 6 partições, EFI FAT32, `C:` NTFS com cluster de 4 KiB) |
 
 **Prova de que tudo passa, sem demo:**
