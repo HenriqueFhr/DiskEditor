@@ -93,7 +93,7 @@ void Sessao::abrirImagem(const std::string& caminho, bool permitirEscrita) {
     // "<imagem>.desfazer.txt": uma edicao feita por uma porta pode ser desfeita
     // pela outra, e o journal sobrevive ao fechamento da janela.
     RegistroDeDesfazer::Config configDeDesfazer;
-    configDeDesfazer.arquivoDoRegistro = caminho + ".desfazer.txt";
+    configDeDesfazer.arquivoDoRegistro = caminhoPadraoDoRegistro(caminho);
     auto pilha = montarPilha(std::move(meio), {}, {}, configDeDesfazer);
     if (pilha.desfazer != nullptr && std::filesystem::exists(configDeDesfazer.arquivoDoRegistro)) {
         pilha.desfazer->carregarRegistro();
@@ -129,7 +129,15 @@ void Sessao::abrirDiscoFisico(const std::string& caminho, bool permitirEscrita) 
     }
 
     auto meio = disco::abrirDiscoFisico(caminho, escrita);
-    auto pilha = montarPilha(std::move(meio));
+    // O mesmo arquivo de registro da CLI ("PhysicalDriveN.desfazer.txt"): sem
+    // ele, o journal de um disco fisico ficava so na memoria e sumia ao
+    // fechar a janela.
+    RegistroDeDesfazer::Config configDeDesfazer;
+    configDeDesfazer.arquivoDoRegistro = caminhoPadraoDoRegistro(caminho);
+    auto pilha = montarPilha(std::move(meio), {}, {}, configDeDesfazer);
+    if (pilha.desfazer != nullptr && std::filesystem::exists(configDeDesfazer.arquivoDoRegistro)) {
+        pilha.desfazer->carregarRegistro();
+    }
     auto tabela = lerTabelaDeParticoes(*pilha.topo);
     protegerEstruturasDeParticionamento(pilha.desfazer, tabela,
                                         pilha.topo->totalDeSetores());

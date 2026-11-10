@@ -298,10 +298,51 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
         throw EscritaNegada("escrita cancelada na confirmacao do usuario");
     }
 
-    // 4. grava
-    d->abaixo->escreverSetores(inicio, quantidade, origem, prioridade);
+    // 4. anota ANTES de gravar (write-ahead logging, como o journal do NTFS):
+    // o conteudo anterior vai para o arquivo do registro antes que um unico
+    // byte do disco mude. Se o registro nao puder ser gravado - caminho
+    // invalido, disco cheio - salvar() lanca e a escrita nao acontece. Na ordem
+    // inversa, uma falha ao salvar deixaria o disco alterado sem nada que o
+    // desfizesse, que e justamente o caso que o registro existe para evitar.
+    const std::uint64_t id = anotacao.id;
+    {
+        std::lock_guard<std::mutex> trava(d->mtx);
+        d->anotacoes.push_back(anotacao);
+        if (d->cfg.limiteDeAnotacoes > 0 &&
+            d->anotacoes.size() > d->cfg.limiteDeAnotacoes) {
+            d->anotacoes.erase(d->anotacoes.begin());
+        }
+        try {
+            d->salvar();
+        } catch (...) {
+            d->anotacoes.erase(
+                std::remove_if(d->anotacoes.begin(), d->anotacoes.end(),
+                               [id](const AnotacaoDeEscrita& a) { return a.id == id; }),
+                d->anotacoes.end());
+            throw;
+        }
+    }
 
-    // 5. rele e compara
+    // 5. grava. Se a gravacao falhar, a anotacao sai do historico em memoria.
+    // O arquivo pode ficar com ela; o desfazer confere o conteudo atual antes
+    // de restaurar e recusa uma anotacao cujo "depois" nao esta no disco.
+    try {
+        d->abaixo->escreverSetores(inicio, quantidade, origem, prioridade);
+    } catch (...) {
+        std::lock_guard<std::mutex> trava(d->mtx);
+        d->anotacoes.erase(
+            std::remove_if(d->anotacoes.begin(), d->anotacoes.end(),
+                           [id](const AnotacaoDeEscrita& a) { return a.id == id; }),
+            d->anotacoes.end());
+        try {
+            d->salvar();
+        } catch (...) {
+            // a falha que importa e a da gravacao, relancada abaixo
+        }
+        throw;
+    }
+
+    // 6. rele e compara
     std::string divergencia;
     if (d->cfg.verificarDepoisDeGravar) {
         std::vector<std::byte> confere(quantidade * bytesPorSetor());
@@ -322,14 +363,13 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
         }
     }
 
-    // 6. anota - inclusive quando a verificacao falhou, porque e justamente
-    // nesse caso que o operador precisa do conteudo anterior para voltar atras.
-    {
+    // 7. registra o resultado da verificacao. A anotacao ja esta no registro
+    // desde o passo 4 - inclusive quando a verificacao falhou, porque e
+    // justamente nesse caso que o operador precisa do conteudo anterior.
+    if (anotacao.verificada) {
         std::lock_guard<std::mutex> trava(d->mtx);
-        d->anotacoes.push_back(std::move(anotacao));
-        if (d->cfg.limiteDeAnotacoes > 0 &&
-            d->anotacoes.size() > d->cfg.limiteDeAnotacoes) {
-            d->anotacoes.erase(d->anotacoes.begin());
+        for (AnotacaoDeEscrita& a : d->anotacoes) {
+            if (a.id == id) a.verificada = true;
         }
         d->salvar();
     }
@@ -559,6 +599,14 @@ void RegistroDeDesfazer::carregarRegistro() {
     std::lock_guard<std::mutex> trava(d->mtx);
     d->anotacoes = std::move(lidas);
     d->proximoId = maiorId + 1;
+}
+
+std::string caminhoPadraoDoRegistro(const std::string& alvo) {
+    const std::string prefixo = "\\\\.\\";
+    if (alvo.rfind(prefixo, 0) == 0) {
+        return alvo.substr(prefixo.size()) + ".desfazer.txt";
+    }
+    return alvo + ".desfazer.txt";
 }
 
 // ---------------------------------------------------------------------------

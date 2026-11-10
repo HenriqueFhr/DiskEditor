@@ -34,7 +34,7 @@ namespace {
 [[nodiscard]] Argumentos comRegistro(const Argumentos& args) {
     Argumentos a = args;
     if (!a.temOpcao("registro") && !a.posicionais.empty()) {
-        a.opcoes["registro"] = a.posicionais[0] + ".desfazer.txt";
+        a.opcoes["registro"] = caminhoPadraoDoRegistro(a.posicionais[0]);
     }
     return a;
 }
