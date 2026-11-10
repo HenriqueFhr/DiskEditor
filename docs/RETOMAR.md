@@ -1,7 +1,10 @@
-# Ponto de retomada — 03/11/2026
+# Ponto de retomada — 10/11/2026
 
 Estado exato do projeto e o que falta. Para retomar, peça:
 **"continue de `docs/RETOMAR.md`"**.
+
+Conferido no `master`, commit `317f99a`, compilado numa *worktree* separada
+(sem alterações não commitadas) e com cada executável de teste rodado.
 
 ---
 
@@ -14,109 +17,135 @@ Estado exato do projeto e o que falta. Para retomar, peça:
 - Ancoragem ligada, multi-viewport desligado.
 - **Ligação estática**: o trabalho é um `.exe` único.
 - Identificadores e comentários em **português**; sem acentuação dentro de
-  código C++, com acentuação nos arquivos Markdown.
+  código C++ e na saída dos comandos, com acentuação nos arquivos Markdown.
 - O protótipo em Python foi **abandonado** (fica fora do repositório, em
   `..\diskeditor_backup_v1\`, só como referência de lógica).
 - Contrato completo em **`docs/ARQUITETURA.md`**. Ementa levantada
   (~190 tópicos) em **`docs/ementa/`**.
+- **Commit por caminho**, nunca `git add -A` com trabalho em paralelo
+  (`docs/ARQUITETURA.md` §4.1). Cada frente compila na própria pasta
+  (`-Pasta build-<frente>`).
+- **O escalonador de CPU é simulado**, em tempo discreto, para o resultado ser
+  determinístico e conferível contra a conta do exercício. `cpu --medir` é a
+  ponte com o programa real e é ruidoso por natureza.
+- **Do ext4 só se lê o superbloco.** Um leitor completo (i-nodes, extents,
+  diretórios) está fora do escopo; o ext4 não implementa `SistemaDeArquivos`.
+- **O vetor de eventos é analogia em modo usuário**, com os limites escritos no
+  fim de `include/disco/nucleo/vetor_de_eventos.hpp`.
 
-## 2. O que esta pronto e verificado
+## 2. O que está pronto e verificado
 
-**245 casos de teste passando** (sequencialmente e com `ctest -j 8`, dez rodadas seguidas), **zero
-avisos de compilacao**, 23 comandos exercitados sem queda. Os dois executaveis
-sao estaticos: `diskeditor.exe` e `disco-cli.exe`.
+**356 casos de teste em 17 executáveis, todos passando** (`ctest`
+sequencial, 10/11), **zero avisos de compilação**, 27 comandos na CLI, 13
+painéis na GUI e 115 tópicos no modo didático (105 dos slides, 10 de extensão).
 
-| Camada | Modulo | Casos |
+| Camada | Módulo | Casos |
 |---|---|---|
 | 0 | bytes: endianness, CRC32, GUID da UEFI, UTF-16, datas | 8 |
-| 0 | tarefas: PCB, estados, FORK/JOIN, semaforos, produtor/consumidor | 18 |
-| 0 | travas: grafo de alocacao, Coffman, reducao, prevencao, correcao | 37 |
-| 0 | banqueiro: tabela P/T/M, estado seguro, sequencia segura | 17 |
-| 1 | imagem, disco fisico Windows, recorte de volume (base+limite) | - |
-| 1 | cache: 6 politicas de substituicao, ETP, metricas | 14 |
-| 1 | escalonador: 9 politicas, turnaround, deslocamento do cabecote | 12 |
-| 1 | registro de desfazer e faixas protegidas | 30 |
+| 0 | tarefas: PCB, estados, FORK/JOIN, semáforos, produtor/consumidor | 18 |
+| 0 | travas: grafo de alocação, Coffman, redução, prevenção, correção | 37 |
+| 0 | banqueiro: tabela P/T/M, estado seguro, sequência segura | 17 |
+| 0 | escalonador de CPU: 8 políticas, Gantt, turnaround, starvation | 28 |
+| 0, 1, 3 | vetor de eventos: exceção × interrupção, máscara, prioridade, escrita interrompível, sondas | 40 |
+| 1 | cache: 6 políticas de substituição, ETP, métricas | 14 |
+| 1 | escalonador de E/S: 9 políticas, turnaround, deslocamento do cabeçote | 12 |
+| 1 | registro de desfazer (write-ahead) e faixas protegidas | 32 |
 | 2 | MBR com cadeia estendida | 15 |
-| 2 | GPT: dois CRC32, copia de seguranca, faixas protegidas | 23 |
-| 3 | FAT32 completo + fabrica de imagem byte a byte | 27 |
-| 3 | NTFS: fixup, MFT, atributos, data runs, indices $I30, $Bitmap | 44 |
-| 4 | CLI: 23 comandos | - |
-| 4 | GUI: 12 paineis, arranjo padrao de ancoragem | - |
+| 2 | GPT: dois CRC32, cópia de segurança, faixas protegidas | 23 |
+| 3 | FAT32 completo + fábrica de imagem byte a byte | 27 |
+| 3 | NTFS: fixup, MFT, atributos, data runs, índices `$I30`, `$Bitmap` | 44 |
+| 3 | superbloco ext4, contra um superbloco real do `mke2fs` | 14 |
+| 3 | imagem do cartão SD do Raspberry Pi | 14 |
+| — | segurança: um caso por defeito da revisão "a imagem é maliciosa" | 10 |
+| — | fuzz: 3 casos, o do meio com 3000 imagens mutadas | 3 |
 
-**Verificado na pratica** (nao so compilado):
-- a imagem gerada pela fabrica, lida pelo proprio leitor: particoes com a lacuna
-  de 1 MiB, `ls` mostrando o apagado como `?EGREDO.TXT`, nome longo de 38
-  caracteres remontado, arquivo fragmentado com 12 descontinuidades, espaco
-  livre nas tres representacoes;
-- o ciclo `editar` -> `desfazer`: recusa sem `--escrita` (codigo 2), recusa na
-  faixa vital (codigo 3), e **SHA-256 identico ao original** depois de desfazer;
-- o impasse: as quatro condicoes de Coffman em SIM, estavel em tres execucoes,
-  e `--prevencao` recusando a aquisicao fora de ordem;
-- a **janela aberta e conferida na tela** (commit e2d8645).
+**Verificado na prática** (não só compilado), na CLI e sobre `.img`:
 
-**Numeros que os testes ja medem**, para o relatorio:
-- ocupacao monotarefa ~31% x multitarefa ~81-96% (slide 05)
-- ~125 mil giros queimados na espera ocupada do test-and-set (slide 09)
-- gargalo produtor/consumidor contado nos dois sentidos (slide 08)
+- a imagem da fábrica lida pelo próprio leitor: lacuna de 1 MiB, `?EGREDO.TXT`,
+  nome longo de 38 caracteres, arquivo em 12 faixas, espaço livre nas três
+  representações;
+- o ciclo `editar` → `desfazer`: recusa sem `--escrita` (código 2), recusa no
+  MBR e no boot da FAT32 (código 3), **SHA-256 idêntico ao original** depois de
+  desfazer (03/11 e de novo em 10/11);
+- o impasse com as quatro condições de Coffman em SIM e a prevenção recusando
+  a ordem errada;
+- o escalonamento de CPU: `cpu --comparar`, starvation com e sem
+  envelhecimento (o `LOTE` espera 30 u.t. sem e roda no instante 9 com),
+  `cpu --carga=cpu-io --comparar`;
+- o vetor de eventos **por injeção**: `eventos`, `--demonstrar`, escrita com
+  Ctrl-Break (desfeita, código 3, SHA original) e com Ctrl-C (adiado; depois
+  `desfazer --tudo` devolve o SHA original);
+- a imagem do Pi: `bootfs` no LBA 16384, `particoes --detalhe` com "maior
+  alinhamento 8 MiB" (4 MiB com `--alinhamento=4`, 1 MiB na `demo.img`),
+  PARTUUID coerente com o `cmdline.txt`, crc32c do superbloco conferindo;
+- o fuzzer: 3000 casos, 0 falhas;
+- a recusa de leitura do disco físico sem elevação ("Access is denied. (erro
+  5)", código 2) e a enumeração dos discos sem privilégio;
+- a **janela aberta e conferida na tela** com os doze painéis originais
+  (commit `e2d8645`).
 
-Ressalva: sobre a imagem de 64 MiB o `tarefas --comparar` dura microssegundos e
-a ocupacao oscila muito entre execucoes. Para o numero do slide 05, use um
-volume grande.
+**Números que variam a cada execução** (cite como ordem de grandeza):
 
-## 3. Auditoria de 31/10
+- ocupação monotarefa × multitarefa: o teste mostra ~30% × 85-100%; sobre a
+  `demo.img` o número oscila muito (16,6% × 41,4% em 10/11; 4,7% × 90,5% em
+  03/11);
+- giros da espera ocupada do test-and-set: 84 067 em 03/11;
+- `cpu --medir`: o CRC32 deu entre 46,9% e 73,3% de E/S em quatro execuções.
 
-Varreu as regras da arquitetura, os 23 comandos, a densidade dos testes e a
-consistencia entre documento e codigo. Cinco correcoes, registradas no commit
-a70d3a9. Duas afirmacoes FALSAS foram encontradas na documentacao (E/S
-assincrona com OVERLAPPED, que nao existe; e os 440 bytes de boot
-"decodificados", quando sao apenas exibidos).
+## 3. Histórico das sessões
 
-## 3.1 Sessão de 03/11
-
-Feito sem elevação, tudo verificado:
-
-- **Varredura de mutação de `gerenciador_travas.cpp` refeita do zero**, numa
-  worktree separada (`..\diskeditor-mutacao`), para que nenhum mutante pudesse
-  chegar à cópia de trabalho. Foram 48 mutantes mais uma combinação. Quatro
-  buracos reais viraram quatro casos novos, e cada mutante foi **reaplicado**
-  contra o seu caso e morreu. Os sobreviventes restantes foram analisados um a
-  um: todos são equivalentes. Detalhes em `docs/GUIA_DO_PROJETO.md` §8.3.
-- **Defeito de segurança corrigido:** a CLI não protegia a tabela de partições.
-  `editar x.img 0 0 FF --escrita --sim` gravava no MBR e devolvia 0. Agora as
-  faixas de MBR e GPT vêm da camada 2 (`faixasDoParticionamento`), e a GUI e a
-  CLI aplicam a mesma lista. A recusa foi conferida com código 3, e o ciclo
-  editar → desfazer continua devolvendo o SHA-256 original.
-- **GUI:** o registro de desfazer passa a ser gravado em `<imagem>.desfazer.txt`,
-  o mesmo arquivo da CLI. Antes o botão "salvar" anunciava sucesso sem gravar
-  nada. Isto foi **compilado, mas não exercitado na janela**.
-- **Teste instável corrigido:** `teste_fat32` caía (SEGFAULT) sob `ctest -j 8`
-  por um use-after-free no próprio teste, com um ponteiro para um vetor
-  temporário de `listar()`.
-- Comentários corrigidos: notação P/T/M, slide 08 → 09, "quarta via",
-  FilaLimitada.
-- **Agente professor:** `docs/GUIA_DO_PROJETO.md` (explicação completa e
-  perguntas prováveis) e `docs/ROTEIRO_APRESENTACAO.md` (20 min, com os
-  comandos).
+- **31/10 — auditoria** (commit `a70d3a9`): cinco correções; duas afirmações
+  falsas na documentação (E/S assíncrona com `OVERLAPPED`; os 440 bytes de boot
+  "decodificados").
+- **03/11** (commits `5c34042` a `2f54c62`): o mutante commitado por engano e a
+  regra de commitar por caminho; varredura de mutação de
+  `gerenciador_travas.cpp` refeita (48 mutantes, quatro casos novos); a CLI
+  passou a proteger MBR e GPT; o journal da GUI passou a ser gravado em
+  arquivo; `GUIA_DO_PROJETO.md` e `ROTEIRO_APRESENTACAO.md`.
+- **05/11**: registro de desfazer **write-ahead** (`c3641ba`); script de teste
+  em alvo físico (`2951ec9`).
+- **10/11**: entraram o escalonamento de CPU (`1a18149`), o cartão SD do
+  Raspberry Pi com o superbloco ext4 (`dfee2ae`), a revisão de segurança com o
+  fuzzer e nove defeitos corrigidos (`b2ba751`) e o vetor de eventos
+  (`70c348b`, ajustado em `7dc4fee`); o modo didático foi religado aos slides
+  05, 10 e 17 (`aa87294`); `particoes --detalhe` passou a mostrar o maior
+  alinhamento (`317f99a`); o rascunho do relatório final está em
+  `docs/RELATORIO_FINAL.md`.
 
 ## 4. O que falta
 
-1. **Escrita em alvo fisico.** O ciclo `editar` - `desfazer` foi exercitado e
-   verificado sobre imagem (SHA-256 identico ao original depois de desfazer),
-   mas **nunca** sobre um pendrive ou disco virtual VHD.
-2. **Ler o disco real.** A GPT, a particao EFI e o `C:` deste computador nunca
-   foram lidos: exige janela elevada (secao 5). E o teste que falta para o
-   trabalho afirmar que funciona no disco do PC, e nao so em imagens.
-3. **Relatorio final escrito.** O guia e o roteiro de apresentacao ja existem
-   (`docs/GUIA_DO_PROJETO.md` e `docs/ROTEIRO_APRESENTACAO.md`) e servem de base.
-4. **Exercitar na janela** o journal da GUI: editar, fechar, reabrir e desfazer.
-5. **Etapa opcional**: cartao SD de Raspberry Pi (boot FAT32 + rootfs ext4),
-   que exigiria um leitor de ext4, inexistente no projeto.
+1. **Executar `scripts/teste-alvo-fisico.ps1` como administrador, no VHD.**
+   O script está pronto e **nunca foi executado**. Ele cria um VHD de 256 MiB
+   formatado em FAT32 **pelo próprio Windows** (um produtor independente das
+   fábricas), grava arquivos (nome longo, apagado, fragmentado), põe o disco
+   offline, lê com o `disco-cli`, confere as recusas, faz o ciclo editar →
+   desfazer com SHA-256 do disco inteiro e, no fim, lê o disco do sistema em
+   somente leitura. A saída vai para `teste-alvo-fisico.log`.
+2. **Depois, com `-Disco N`, num pendrive** já formatado em FAT32. Confira o
+   número do disco em `disco-cli discos` antes, e nunca use o do sistema.
+3. **Verificar o Ctrl-C real** no vetor de eventos: rodar
+   `disco-cli eventos demo.img --escrita --escrever=6000 -n 64 --pausa=200`
+   num console de verdade e apertar Ctrl-C e, em outra vez, Ctrl-Break.
+   Esperado: com Ctrl-C a escrita termina e só depois o evento é atendido; com
+   Ctrl-Break ela é desfeita. A escrita é real: use uma imagem de ensaio e, no
+   fim, `disco-cli desfazer demo.img --escrita --tudo`. No ambiente do agente,
+   `AttachConsole` falhou com erro 87.
+4. **Abrir o painel "Escalonador de CPU" na GUI** e conferir na tela; ele só
+   foi compilado. Aproveitar para exercitar o journal da GUI (editar, fechar,
+   reabrir, desfazer), também nunca feito na janela.
+5. **Revisar `docs/RELATORIO_FINAL.md` antes da entrega**: conferir as
+   contagens contra a versão final, trocar o PENDENTE do alvo físico pelo
+   resultado do passo 1 e reler as ressalvas.
+6. Ensaiar o roteiro de 20 min, que foi reorganizado em 10/11 para incluir
+   interrupção, escalonamento de CPU e o cartão do Pi
+   (`docs/ROTEIRO_APRESENTACAO.md`).
 
 ## 5. Teste no disco real — precisa de janela elevada
 
 A leitura de setores do disco físico exige administrador, o que **não é
-possível de dentro de uma sessão do Claude Code**. Numa janela de terminal
-**como administrador**:
+possível de dentro de uma sessão do Claude Code**. O caminho preferido é o
+script do item 4.1, que faz tudo e registra a saída. Para conferir à mão, numa
+janela de terminal **como administrador**:
 
 ```powershell
 cd C:\Users\henri\Documents\diskeditor
@@ -138,6 +167,9 @@ instrução privilegiada.
 - Escrita **somente** em `.img`, discos virtuais VHD/VHDX e pendrives de
   teste. Nunca no `C:`.
 - O disco do sistema é aberto em somente leitura mesmo que a escrita seja
-  pedida — `abrirAlvo` recusa antes de abrir, e a `Sessao` força o mesmo.
+  pedida: `abrirAlvo` e a `Sessao` recusam antes de abrir, e desde `b2ba751` a
+  própria camada 1 recusa pela **identidade** do disco físico, inclusive em
+  grafias como `//./PhysicalDrive0`.
 - Faixas vitais (tabela de partições, FAT, MFT, `$Bitmap`, setor de boot) são
-  recusadas pelo `RegistroDeDesfazer`.
+  recusadas pelo `RegistroDeDesfazer`, e o registro é salvo **antes** de o
+  setor mudar.

@@ -4,10 +4,15 @@
 Autor: Henrique Fuhrmann · Prof. Danton Cavalcanti Franco Junior
 
 Este guia explica o projeto camada por camada, para que você consiga
-**defender** cada decisão, e não só repeti-la. Cada afirmação sobre o código foi
-conferida no `HEAD` do repositório (commit `74696ae`); as referências são
-`caminho:linha` do `HEAD`. As saídas citadas foram obtidas rodando
-`build\disco-cli.exe` em 03/11/2026 sobre uma imagem criada com `criar-imagem`.
+**defender** cada decisão, e não só repeti-la.
+
+**Estado conferido.** Consolidado em 10/11/2026 sobre o `master` no commit
+`317f99a`. As referências `caminho:linha` apontam esse commit: as que vieram da
+primeira versão do guia (commit `74696ae`, 03/11) foram remapeadas pelo diff
+entre os dois commits e conferidas por amostragem. As contagens (comandos,
+painéis, casos, tópicos) foram refeitas compilando o `317f99a` numa *worktree*
+separada e rodando cada executável. As saídas citadas com data de 10/11 vêm
+desse build; as de 03/11 vêm da primeira versão e são marcadas assim.
 
 Os números de slide seguem o padrão `NN p.X` — por exemplo, `09 p.11` é a página
 11 de `09-ProcessoIII.pdf`.
@@ -33,32 +38,47 @@ isolados: eles são **a infraestrutura que o programa usa**.
   (slides 11 e 13).
 - O gerenciador de travas reproduz um deadlock real, detecta, previne e corrige
   (slide 09).
+- O escalonador de CPU resolve os exercícios do slide 10 sobre **processos**,
+  de forma determinística, com Gantt, turnaround, espera e starvation.
+- O vetor de eventos é o **vetor de interrupção** do slide 05: exceção ×
+  interrupção, máscara, prioridade e os cinco passos, ligado a uma escrita
+  que um Ctrl-Break desfaz.
+- A imagem do cartão SD do Raspberry Pi leva o slide 17 para um embarcado
+  concreto, sem hardware, com o superbloco ext4 conferido contra o `mke2fs`.
 
 **Números para ter na ponta da língua.**
 
 | Item | Valor |
 |---|---|
 | Linguagem / UI | C++20, Dear ImGui 1.92.9b (docking), Win32 + OpenGL 3, ligação estática |
-| Executáveis | `disco-cli.exe` (23 comandos) e `diskeditor.exe` (12 painéis) |
-| Testes | 245 casos em 11 executáveis, sem framework externo (`tests/prova.hpp`) |
-| Base didática | 107 tópicos em 17 unidades: 99 dos slides e 8 de extensão declarada |
+| Executáveis | `disco-cli.exe` (27 comandos) e `diskeditor.exe` (13 painéis) |
+| Testes | 356 casos em 17 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
+| Base didática | 115 tópicos em 17 unidades: 105 dos slides e 10 de extensão declarada |
 | Dependência externa | só o ImGui; FAT32 e NTFS são fabricados byte a byte para os testes |
 
 **O que falta, sem rodeios.** O programa nunca leu o disco real deste PC (a
 leitura exige administrador) e nunca escreveu em pendrive ou VHD (toda escrita
-verificada foi em `.img`). ext4 e descompressão LZNT1 não existem.
+verificada foi em `.img`). O script que faz isso existe
+(`scripts/teste-alvo-fisico.ps1`), mas **não foi executado**. Do ext4 só se lê o
+superbloco; a descompressão LZNT1 não existe. O Ctrl-C entregue pelo Windows ao
+vetor de eventos não foi verificado, e o painel de CPU da GUI nunca foi aberto
+na tela.
 
 ---
 
 ## 2. Arquitetura: as cinco camadas
 
 ```
-Camada 4  APRESENTAÇÃO      src/cli (23 comandos) · src/ui (12 painéis) · src/didatico
+Camada 4  APRESENTAÇÃO      src/cli (27 comandos) · src/ui (13 painéis) · src/didatico
 Camada 3  SISTEMA DE ARQ.   SistemaDeArquivos ← VolumeFAT32 · VolumeNTFS
+                            superbloco ext2/3/4 (só o superbloco) · fábrica do cartão do Pi
+                            sondas de eventos (achados → evento síncrono)
 Camada 2  PARTICIONAMENTO   MBR (com cadeia estendida) · GPT (2 CRC32 + cópia)
 Camada 1  DISPOSITIVO       imagem · disco físico · recorte de volume
                             + decoradores: RegistroDeDesfazer → CacheDeSetores → EscalonadorDeIO
+                            + observarDispositivo e escreverComInterrupcoes (eventos)
 Camada 0  NÚCLEO DE APOIO   bytes · GerenciadorDeTarefas · GerenciadorDeTravas · Banqueiro
+                            EscalonadorDeCpu · DespachanteDeEventos
 ```
 
 ### 2.1 Regras que você deve saber explicar (`docs/ARQUITETURA.md` §3)
@@ -69,7 +89,7 @@ Camada 0  NÚCLEO DE APOIO   bytes · GerenciadorDeTarefas · GerenciadorDeTrava
    origem é um `.img` ou o `\\.\PhysicalDrive0`.
 2. **Transferência de setores inteiros.** Um pedido desalinhado ("7 bytes no
    offset 1234") é resolvido **só** em `Dispositivo::lerFaixa` e
-   `escreverFaixa` (`src/dispositivo/dispositivo.cpp:59-95`). Esse código lê
+   `escreverFaixa` (`src/dispositivo/dispositivo.cpp:64-108`). Esse código lê
    os setores inteiros e recorta em memória; na escrita, faz
    leitura-modificação-escrita.
 3. **Nenhuma camada conhece a de baixo pelo tipo concreto.** É por isso que
@@ -135,7 +155,7 @@ Por que essa ordem (comentário em `pilha.cpp:7-25`):
 07 p.21 (Dispatch/TimeRunOut/WakeUp), 08 p.6 e 17 (operações, FORK/JOIN),
 09 p.3-7 (test-and-set, espera ocupada, semáforos).
 
-**PCB** = `DescritorDeTarefa` (`gerenciador_tarefas.hpp:219-259`). Os campos:
+**PCB** = `DescritorDeTarefa` (`gerenciador_tarefas.hpp:220-260`). Os campos:
 
 - identificação, pai e filhos (a árvore de processos);
 - estado e prioridades estática e dinâmica;
@@ -180,7 +200,7 @@ espera ocupada. Ela existe **só para comparação** e é usada apenas no teste
 (`tests/teste_tarefas.cpp:249-271`). Em 03/11 o teste mostrou
 `giros queimados na espera ocupada: 84067`; o número varia com a máquina.
 
-**FilaLimitada** (`gerenciador_tarefas.hpp:107-167`) é o produtor/consumidor do
+**FilaLimitada** (`gerenciador_tarefas.hpp:108-168`) é o produtor/consumidor do
 slide 08 p.21. São dois semáforos contadores, `vazias_` e `cheias_`, mais um
 mutex. **Atenção:** essa classe só é exercitada no teste
 (`tests/teste_tarefas.cpp:707`). Nenhum comando nem painel a usa; veja a seção
@@ -233,18 +253,18 @@ Os números variam a cada execução.
 **Recursos.** São recursos reais da edição de um arquivo: Volume(0),
 TabelaDeArquivos(1), IndiceDeDiretorio(2), MapaDeOcupacao(3), AreaDeDados(4),
 RegistroDeDesfazer(5) e CacheDeSetores(6). O valor do enum **é** a ordem total
-(`gerenciador_travas.hpp:50-58`, `gerenciador_travas.cpp:56-60`).
+(`gerenciador_travas.hpp:50-58`, `gerenciador_travas.cpp:61-65`).
 
 **Grafo de alocação.** É bipartido, com a convenção do slide 09 p.19:
 
 - seta que **sai** do recurso = alocado;
 - seta que **chega** ao recurso = pedido.
 
-O grafo é montado em `gerenciador_travas.cpp:239-296`. O pedido é registrado
-**antes** de a tarefa dormir (`:587-590`), e por isso o impasse fica visível
+O grafo é montado em `gerenciador_travas.cpp:244-301`. O pedido é registrado
+**antes** de a tarefa dormir (`:592-595`), e por isso o impasse fica visível
 enquanto acontece.
 
-**Detecção** (`diagnosticar`, `gerenciador_travas.cpp:302-418`) tem três
+**Detecção** (`diagnosticar`, `gerenciador_travas.cpp:307-423`) tem três
 passos:
 
 1. **Busca de ciclo** em profundidade, com as cores branco, cinza e negro. Uma
@@ -252,28 +272,28 @@ passos:
 2. **Redução de grafo**, como no slide: elimina, um por um, os nós que só têm
    setas saindo ou só setas chegando. O que sobra é irredutível, e é o impasse.
 
-   O comentário em `:398-401` registra uma armadilha: um ciclo puro não reduz
+   O comentário em `:403-406` registra uma armadilha: um ciclo puro não reduz
    nenhum nó. O veredito vem de quem sobrou vivo, e não de a lista de passos
    estar vazia.
 3. **As quatro condições de Coffman**, conferidas no estado atual, e não
-   afirmadas (`conferirCoffman`, `:420-464`):
+   afirmadas (`conferirCoffman`, `:425-469`):
    - **exclusão mútua:** há um pedido incompatível com quem detém o recurso;
    - **posse e espera:** alguém detém um recurso e pede outro;
    - **não-preempção:** a posse é mais antiga que o pedido e continua lá;
    - **espera circular:** o ciclo encontrado.
 
-**Prevenção por ordem total** (`conferirOrdemTotal`, `:193-210`). Pedir um
+**Prevenção por ordem total** (`conferirOrdemTotal`, `:198-215`). Pedir um
 recurso de ordem **menor ou igual** à de um recurso já detido lança
 `OrdemDeTravasViolada` na hora, antes de haver espera.
 
-**Correção** (`corrigir`, `:466-520`). Escolhe a **vítima de menor custo**
+**Correção** (`corrigir`, `:471-525`). Escolhe a **vítima de menor custo**
 entre as tarefas irredutíveis que estão esperando. O custo é
 `recursos detidos × 10⁶ + tempo de posse`. A vítima tem as posses retiradas à
 força, e `adquirir` confere a marca de vítima **antes** de conferir a
-disponibilidade (`:595-614`), para que a vítima receba `ImpasseDetectado`.
+disponibilidade (`:600-619`), para que a vítima receba `ImpasseDetectado`.
 
 ```cpp
-// src/nucleo/gerenciador_travas.cpp:512-516 — o trecho que o mutante apagou (seção 8.3)
+// src/nucleo/gerenciador_travas.cpp:517-521 — o trecho que o mutante apagou (seção 8.3)
 for (const Recurso r : kRecursos) {
     TravaDeRecurso& t = estadoDe(r);
     std::erase_if(t.posses, [vitima](const Elo& p) { return p.tarefa == vitima; });
@@ -282,16 +302,16 @@ detidos.erase(vitima);
 ```
 
 **Detecção periódica.** Uma thread roda a detecção a cada 250 ms e só corrige
-quando alguma espera passou de 5 s (`:522-547`). O motivo é o aviso do slide
+quando alguma espera passou de 5 s (`:527-552`). O motivo é o aviso do slide
 09 p.17: percorrer o grafo custa.
 
-**Guarda RAII** (`:726-757`). A trava é liberada até se uma exceção escapar. É
+**Guarda RAII** (`:731-762`). A trava é liberada até se uma exceção escapar. É
 o análogo, em modo usuário, de o núcleo recuperar os recursos de um processo
 que morreu.
 
-**Testes:** `tests/teste_travas.cpp`, 33 casos. Cobrem impasse de 2 e de 3
+**Testes:** `tests/teste_travas.cpp`, 37 casos. Cobrem impasse de 2 e de 3
 tarefas, vítima, detector periódico, prevenção e "a correção toma à força os
-recursos da vítima de menor custo" (`:1199`).
+recursos da vítima de menor custo" (`:1370`).
 
 **Verificado na prática:** `disco-cli travas` mostrou as quatro condições em
 SIM e escolheu a vítima 102; `travas --prevencao` recusou a aquisição fora de
@@ -316,6 +336,189 @@ ordem (saídas no roteiro).
   A recusa com o recurso disponível é o "caráter conservativo" criticado no
   slide 09 p.16.
 - **Testes:** `tests/teste_banqueiro.cpp`, 17 casos.
+
+### 3.5 `EscalonadorDeCpu` — escalonamento de processos (slide 10)
+
+**Arquivos:** `include/disco/nucleo/escalonador_cpu.hpp`,
+`src/nucleo/escalonador_cpu.cpp`, comando `cpu` (`src/cli/comandos_cpu.cpp`),
+painel `src/ui/painel_escalonador_cpu.cpp`. Entrou no `master` pelo merge
+`1a18149`. **Slides:** 10 p.5-20; estados e transições do 07.
+
+**Por que existe, se já havia o `EscalonadorDeIO`.** O escalonador de E/S
+aplica as políticas do slide 10 a **requisições de disco**. O slide fala de
+**processos** disputando **um** processador, cada um com chegada, rajadas de
+CPU intercaladas com rajadas de E/S e prioridade. Este módulo resolve
+exatamente isso.
+
+**É uma simulação, de propósito.** O tempo é um contador inteiro (unidades de
+tempo, u.t.), e nenhum processo do Windows é escalonado. É o único modo de o
+resultado ser determinístico e conferível contra a conta feita à mão nos
+exercícios. As convenções que mudam o resultado de um exercício estão fixadas
+no comentário do cabeçalho:
+
+- num mesmo instante entram na fila, nesta ordem, quem chega, quem volta da
+  E/S e quem perdeu a CPU;
+- empate: vence quem entrou primeiro na fila; preempção só por desigualdade
+  **estrita**;
+- prioridade: menor número = maior prioridade (`--maior-primeiro` inverte);
+- troca de contexto custa zero por padrão (`--troca=N` muda), para os
+  exercícios clássicos baterem;
+- espera = turnaround − CPU − E/S; resposta = primeiro dispatch − chegada.
+
+**Políticas:** FIFO, SJF e prioridade **não preemptivas**; SRTF, circular,
+prioridade preemptiva, múltiplas filas e múltiplas filas com realimentação
+**preemptivas** (`politicaDeCpuEhPreemptiva`). A função central é
+`escalonarCpu` (`escalonador_cpu.cpp:540`); o Gantt em texto é `ganttEmTexto`
+(`:550`); as cargas de demonstração (`exemplo`, `cpu-io`, `starvation`) estão em
+`cargaDeDemonstracao` (`:709`).
+
+**Prioridade dinâmica, nas duas formas do slide:** o acréscimo ao sair da
+espera (`acrescimoAoSairDaEspera`, `--acrescimo=N`) e o envelhecimento
+(`envelhecimento`, `--envelhecimento --intervalo=N`, aplicado em `:467`). Nas
+filas realimentadas, quem esgota o quantum desce e quem sai para E/S antes do
+fim sobe; `promocoes` e `rebaixamentos` contam as migrações.
+
+**Saídas reais (10/11).** Na carga `exemplo`, `cpu --comparar` dá:
+
+```
+  politica               preem. turnaround   espera  resposta espera max trocas
+  fifo                   nao         17.00    11.40     11.40        22      4
+  sjf                    nao         13.80     8.20      8.20        17      4
+  srtf                   sim         12.20     6.60      4.40        17      5
+  circular               sim         18.60    13.00      6.00        14      8
+```
+
+O SRTF tem a menor média; o circular tem a pior média, mas a **menor espera
+máxima**: justiça em troca de mudanças de contexto. Com a carga `starvation`
+e prioridade não preemptiva, o processo `LOTE` espera 30 u.t. e só roda quando
+a corrente de prioritários acaba; com `--envelhecimento --intervalo=3`, roda no
+instante 9. Com `--troca=1`, quantum 1 dá 25 trocas e 52,8% de utilização, e
+quantum 8 dá 5 trocas e 84,8%, mas a resposta média sobe de 3,6 para 13,0.
+
+**A ponte com o programa real: `cpu <imagem> --medir`.** Três tarefas reais
+(percorrer a tabela de arquivos, ler o primeiro cluster de cada arquivo,
+calcular o CRC32 de blocos) são cronometradas por um decorador de dispositivo
+(`DispositivoCronometrado`, `comandos_cpu.cpp:60`): o tempo dentro das leituras
+é E/S, o tempo entre elas é CPU. As rajadas medidas são convertidas em u.t. e
+reproduzidas no simulador. **A medição é ruidosa:** em quatro execuções, o
+CRC32, escrito para ser o CPU-bound, deu 46,9%, 54,5%, 73,3% e 60,1% de E/S. A
+imagem está no cache do Windows, e ler 4 MiB custa o mesmo que calcular. Além
+disso, uma rajada abaixo de 1 u.t. vira 1 u.t. (a tarefa TABELA mediu 0,09 u.t.
+de CPU e foi simulada com 4). A saída diz as duas coisas.
+
+**Testes:** `tests/teste_escalonador_cpu.cpp`, 28 casos: um ou mais por
+política, as convenções de empate e de chegada simultânea, quantum maior que
+qualquer rajada degenerando em FIFO, starvation e o fim dela com
+envelhecimento, custo de troca, CPU ociosa no Gantt, invariantes em todas as
+políticas e cargas, leitura de carga em texto com erro por linha.
+
+**GUI:** o painel foi **compilado, mas nunca aberto na tela**.
+
+### 3.6 `DespachanteDeEventos` — o vetor de interrupção (slide 05)
+
+**Arquivos:** `include/disco/nucleo/vetor_de_eventos.hpp` e
+`src/nucleo/vetor_de_eventos.cpp` (camada 0);
+`include/disco/dispositivo/dispositivo_observado.hpp` e
+`src/dispositivo/dispositivo_observado.cpp` (camada 1);
+`include/disco/arquivos/sondas_de_eventos.hpp` e
+`src/arquivos/sondas_de_eventos.cpp` (camada 3); comando `eventos`
+(`src/cli/comandos_eventos.cpp`). Entrou no `master` pelo merge `70c348b`.
+**Slide:** 05 (interrupção × exceção, máscara, prioridade, vetor, os passos).
+
+**O vetor.** Dez entradas, indexadas pelo número do evento (`TipoDeEvento`),
+cada uma com classe, mascarabilidade, prioridade e a rotina (um objeto
+função). `instalar` troca só a rotina: classe, máscara e prioridade são do
+tipo, como no hardware.
+
+| n | Evento | Classe | Mascarável | Prioridade |
+|---|---|---|---|---:|
+| 0-5 | falha de leitura, falha de escrita, violação de proteção, CRC32 da GPT, fixup, assinatura de boot | síncrono (exceção) | não | 5 a 13 |
+| 6 | remoção do dispositivo | assíncrono | não (NMI) | 15 |
+| 7 | Ctrl-Break | assíncrono | não (NMI) | 14 |
+| 8 | Ctrl-C | assíncrono | sim | 8 |
+| 9 | temporizador | assíncrono | sim | 4 |
+
+**O despacho** (`sinalizar`, `vetor_de_eventos.cpp:218`; `atenderPendentes`,
+`:256`):
+
+- **síncrono** é despachado na hora, na thread que o causou;
+- **assíncrono** fica **pendente** até a próxima "fronteira de instrução", que
+  é `atenderPendentes`; ali, os pendentes saem do mais para o menos
+  prioritário, e o empate se resolve pela chegada;
+- um mascarável pode ser **adiado** (fica pendente e é contado) ou
+  **descartado**; um não mascarável recusa a máscara e passa sempre;
+- durante a rotina os mascaráveis ficam mascarados, e o passo 5 restaura a
+  máscara anterior;
+- `SecaoSemInterrupcoes` (`:475`) é o `CLI ... STI` do x86.
+
+Cada despacho registra os **cinco passos** do slide com o que de fato
+aconteceu: salva o contexto (nome da operação, unidade corrente, máscara);
+identifica a origem; obtém `vetor[n]`; trata; restaura.
+
+**Ctrl-C e Ctrl-Break do console.** `LigacaoDoConsole` (`:530`) instala uma
+rotina por `SetConsoleCtrlHandler`: enquanto ela existe, Ctrl-C não mata o
+processo, vira o evento 8. O Windows chama essa rotina numa **thread criada por
+ele**, e por isso `sinalizar` aceita chamadas de qualquer thread; o atendimento
+acontece na thread da operação, como a interrupção é atendida pela CPU que
+executa o programa. Para os testes, `simularSinal` chama a mesma rotina sem
+gerar um Ctrl-C de verdade, que atingiria todos os processos do console,
+inclusive o `ctest`.
+
+**A escrita interrompível** (`escreverComInterrupcoes`,
+`dispositivo_observado.cpp:158`). É onde o mascaramento tem consequência:
+
+- a escrita é feita em unidades, com uma fronteira entre elas, dentro de uma
+  seção sem interrupções mascaráveis: um Ctrl-C **espera** a escrita terminar;
+- o conteúdo anterior é guardado antes de começar; se chega um evento **não
+  mascarável**, as unidades já gravadas são **desfeitas**, sem fronteira no
+  meio do desfazer;
+- a escrita termina inteira ou é desfeita inteira; o teste confere isso para
+  todo ponto de injeção e todo evento.
+
+Saída real de 10/11, sobre uma imagem de `criar-imagem` (SHA-256 original
+`8316af1d…`):
+
+```
+eventos t.img --escrita --escrever=6000 -n 8 --byte=0x55 --injetar=ctrl-break@3
+desfecho: desfeita  (3 de 8 unidades gravadas, 3 desfeitas)          SHA-256: 8316af1d... (código de saída 3)
+
+eventos t.img --escrita --escrever=6000 -n 8 --byte=0x55 --injetar=ctrl-c@3
+desfecho: concluida  (8 de 8 unidades gravadas, 0 desfeitas)         SHA-256: a7438966...
+desfazer t.img --escrita --tudo                                      SHA-256: 8316af1d...
+```
+
+**O observador e as sondas.** `observarDispositivo`
+(`dispositivo_observado.cpp:141`) é mais um decorador da camada 1: se uma
+leitura ou escrita falha, sinaliza o evento e **relança a mesma exceção**, de
+modo que quem chamava recebe exatamente o que recebia antes. As sondas
+(`varrerComEventos`, `sondas_de_eventos.cpp:196`) chamam as mesmas funções que
+a CLI e a GUI já chamam e transformam em eventos síncronos os defeitos que elas
+já relatavam em `achados`: CRC da GPT, fixup de MFT e INDX, assinatura `55 AA`
+ausente. Entre uma estrutura e a seguinte há uma fronteira: é ali que um
+Ctrl-C encerra a varredura de forma limpa. `eventos --fabricar=crc-gpt
+ruim.img` cria um alvo com o defeito, e `eventos ruim.img` mostra a exceção.
+
+**Onde a analogia não vale** (fim de `vetor_de_eventos.hpp`):
+
+- nada roda em modo núcleo nem toca o vetor real (a IDT);
+- a fronteira de instrução é um ponto que a operação chama explicitamente:
+  uma operação que nunca o chama nunca é interrompida, enquanto no hardware a
+  verificação é automática;
+- "salvar o contexto" é copiar o nome da operação, a unidade e a máscara; não
+  há registradores de CPU;
+- as exceções de estrutura são achados que o chamador já recupera (regra 4):
+  sinalizá-las é observar, e não desviar o fluxo;
+- a remoção do dispositivo só é percebida quando uma E/S falha com o código
+  correspondente.
+
+**Testes:** `tests/teste_eventos.cpp`, 40 casos, incluindo duas threads (o
+Ctrl-C chega com a escrita parada no meio), meio removido durante a escrita
+(o desfazer também falha e o relato diz), escrita recusada na metade por faixa
+protegida e as sondas sobre GPT, MBR, FAT32 e NTFS com defeitos fabricados.
+
+**O que não foi verificado:** o Ctrl-C **real** entregue pelo Windows (no
+ambiente do agente, `AttachConsole` falhou com erro 87) e a remoção **física**
+de um pendrive; as duas foram exercitadas só por injeção. Não há painel na GUI.
 
 ---
 
@@ -363,15 +566,25 @@ devolve `ERROR_ACCESS_DENIED` e o programa acrescenta a explicação
 laço que insiste até completar (`:204-228`). Não há E/S assíncrona no
 programa.
 
-**`listarDiscosDoSistema`** (`:320-377`):
+**`listarDiscosDoSistema`** (`:391-424`):
 
 - abre cada disco com **acesso zero**, que permite consultar geometria e modelo
   sem privilégio;
 - descobre o disco do sistema por `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` sobre
   o volume da pasta do sistema.
 
-**`processoElevado`** consulta `TokenElevation` (`:379-394`). Pertencer ao grupo
+**`processoElevado`** consulta `TokenElevation` (`:426-441`). Pertencer ao grupo
 Administradores não basta: o token precisa estar elevado.
+
+**Recusa do disco do sistema por identidade** (`abrirDiscoFisico`,
+`:365-389`, desde o commit `b2ba751`). Antes da revisão de segurança, a recusa
+comparava o **texto** do caminho com o do disco do sistema, e grafias como
+`//./PhysicalDrive0`, o nome em minúsculas ou `\\.\C:` passavam. Agora a própria
+camada 1, ao abrir para escrita, pergunta ao Windows **qual disco físico** é
+aquele (`IOCTL_STORAGE_GET_DEVICE_NUMBER`) e compara com o número do disco do
+sistema. Se não conseguir descobrir, recusa: na dúvida, o disco é tratado como
+o do sistema. As conferências da CLI (`alvo.cpp`) e da GUI (`sessao.cpp`)
+continuam lá, mas deixaram de ser a única barreira.
 
 **Verificado na prática:** só a enumeração sem elevação (`discos` lista o
 SSD de 238,47 GiB, setor 512/4096, "disco do sistema"). A recusa de leitura
@@ -457,35 +670,44 @@ prioridade, quantum, SJF, várias servidoras).
 **Arquivo:** `src/dispositivo/registro_desfazer.cpp`. **Slides:** 16 p.21
 (journaling); 13 p.10 e 15 p.16 (proteção leitura/gravação).
 
-**Toda escrita** passa por `escreverSetores` (`:257-338`), em seis passos:
+**Toda escrita** passa por `escreverSetores` (`:257-378`), em seis passos:
 
 1. confere as faixas protegidas, com sobreposição parcial contando
    (`FaixaProtegida::contem`, `:55-64`);
 2. lê o conteúdo **anterior**;
 3. pede confirmação, se houver um `Confirmador` instalado;
-4. grava;
-5. **relê e compara**;
-6. anota e salva um arquivo-texto legível (`ANOTACAO`, `LBA`, `ANTES`,
-   `DEPOIS`, `FIM`, formato em `:21-40`).
+4. **anota e salva** o registro num arquivo-texto legível (`ANOTACAO`, `LBA`,
+   `ANTES`, `DEPOIS`, `FIM`, formato em `:21-40`) **antes** de gravar;
+5. grava;
+6. **relê e compara**.
 
-**`desfazer`** (`:403-434`) vai direto ao dispositivo de baixo, sem passar pelas
+**Por que anotar antes (write-ahead, commit `c3641ba`).** Até 05/11 a ordem
+era gravar e depois anotar. Num disco físico o caminho padrão do registro era
+`\\.\PhysicalDriveN.desfazer.txt`, que não é um arquivo: o registro falhava
+**depois** que o disco já tinha mudado, e a edição ficava sem desfazer. Agora,
+se o registro não puder ser salvo, a escrita não acontece (`:301-324`), e o
+registro de um disco físico vai para `PhysicalDriveN.desfazer.txt` na pasta
+atual. É o *write-ahead logging* do journal do NTFS aplicado ao programa.
+
+**`desfazer`** (`:443-474`) vai direto ao dispositivo de baixo, sem passar pelas
 proteções: restaurar uma faixa vital não pode ser recusado.
 
-**`desfazerTudo`** desfaz da mais recente para a mais antiga (`:436-451`).
+**`desfazerTudo`** desfaz da mais recente para a mais antiga (`:476-491`).
 Só essa ordem reconstrói o original quando duas escritas tocaram o mesmo setor.
 
 **Quem declara as faixas vitais:**
 
 - **FAT32** (`volume_fat32.cpp:730-747`): setor de boot, FSInfo, cópia do boot,
   FAT1 e FAT2.
-- **NTFS** (`volume_ntfs.cpp:1083-1112`): boot, cópia do boot, `$MFT`,
+- **NTFS** (`volume_ntfs.cpp:1123-1152`): boot, cópia do boot, `$MFT`,
   `$MFTMirr`, `$Bitmap` e `$LogFile`.
 - **MBR e GPT** (`faixasDoParticionamento`, em `tabela_particoes.cpp`): setor 0,
   cabeçalho GPT, vetor de entradas e cópia de segurança. A **mesma lista** é
   aplicada pela GUI (`Sessao`) e pela CLI (`editar`, com ou sem `--particao`).
   Até 03/11 só a GUI a aplicava; veja a seção 12.
 
-**Testes:** `tests/teste_desfazer.cpp`, 30 casos.
+**Testes:** `tests/teste_desfazer.cpp`, 32 casos (os dois últimos, de
+write-ahead, entraram no commit `c3641ba`).
 
 **Verificado na prática** sobre `.img`: editar, desfazer e conferir o SHA-256
 idêntico ao original (seção 9).
@@ -537,8 +759,8 @@ A GPT não está nos slides. Entrou porque o disco do PC é GPT.
   entradas**. O vetor tem 128 entradas de 128 bytes, com GUID de tipo, GUID
   único, LBAs, atributos e nome UTF-16 de 36 unidades.
 - **Cópia de segurança.** Fica no LBA alternativo (o último setor) e é
-  comparada **byte a byte** com a primária (`:406-420`).
-- **Qual tabela usar** (`:422-455`): a primária, se estiver boa; senão a cópia;
+  comparada **byte a byte** com a primária (`:424-438`).
+- **Qual tabela usar** (`:440-473`): a primária, se estiver boa; senão a cópia;
   senão a que for legível, com aviso.
 - **Proteções:** teto de 4 MiB contra vetor absurdo (`:71-74`). Um GUID de tipo
   nulo é um slot vazio, e não uma partição.
@@ -566,9 +788,9 @@ com aviso.
 **fragmentação externa** do meio, o conceito do slide 11 aplicado ao disco.
 
 **Alinhamento** a 2048 setores (1 MiB): `Particao::alinhadaEm`
-(`tabela_particoes.hpp:93-95`), extensão ligada a flash e embarcados.
+(`tabela_particoes.hpp:94-96`), extensão ligada a flash e embarcados.
 
-**Testes:** `teste_mbr.cpp` (15 casos) e `teste_gpt.cpp` (22 casos), com
+**Testes:** `teste_mbr.cpp` (15 casos) e `teste_gpt.cpp` (23 casos), com
 corrupções fabricadas: CRC errado, cópia divergente, cadeia circular, MBR
 híbrido.
 
@@ -644,15 +866,15 @@ uma cadeia circular num volume corrompido travaria o programa. É o
 
 **Diretório** (`diretorio.cpp`). Entradas de 32 bytes:
 
-- **Fim do diretório:** o primeiro `0x00` (`:237-245`).
+- **Fim do diretório:** o primeiro `0x00` (`:290-298`).
 - **Apagado:** primeiro byte `0xE5`. O primeiro caractere do nome está perdido
-  para sempre, e o programa mostra `?` (`:97-100`).
+  para sempre, e o programa mostra `?` (`:98-101`).
 - **Nome longo (VFAT):** entradas extras com atributo `0x0F`, em UTF-16, em
   **ordem inversa**, com 13 caracteres espalhados em três faixas
-  (`:128-146`). São amarradas à entrada curta por uma **soma de verificação**
-  dos 11 bytes do nome 8.3 (`:73-81`).
+  (`:129-147`). São amarradas à entrada curta por uma **soma de verificação**
+  dos 11 bytes do nome 8.3 (`:74-82`).
 - **LFN órfão:** se a soma não fecha, o nome longo é descartado e relatado
-  (`:283-327`).
+  (`:336-380`).
 - **Primeiro cluster** em duas metades de 16 bits, nos offsets 20 e 26: herança
   da FAT16.
 
@@ -691,9 +913,9 @@ registro 6 (`$Bitmap`) e o registro 5 (a raiz, com o índice `$I30`).
 **Setor de boot** (`setor_de_boot.cpp`):
 
 - "setores por cluster" acima de `0x80` é um **expoente** em complemento de
-  dois (`:108-111`);
+  dois (`:113-116`);
 - o tamanho do registro MFT negativo também é expoente:
-  `0xF6 = −10 → 2¹⁰ = 1024 bytes` (`:67-76`).
+  `0xF6 = −10 → 2¹⁰ = 1024 bytes` (`:72-81`).
 
 **Fixup** (`registro_mft.cpp:86-136`). O disco só garante atomicidade de **um
 setor**; um registro de 1024 bytes ocupa dois. O NTFS salva os dois últimos
@@ -717,7 +939,7 @@ Os blocos `INDX` usam o mesmo mecanismo.
   algum;
 - um `$DATA` nomeado = fluxo alternativo (ADS).
 
-**Data runs** (`data_runs.cpp:68-134`). É a alocação **indexada** em forma de
+**Data runs** (`data_runs.cpp:69-151`). É a alocação **indexada** em forma de
 extents, em pares (comprimento, deslocamento):
 
 - o nibble alto do cabeçalho é a largura do deslocamento; o baixo, a do
@@ -731,7 +953,7 @@ filho é contado em clusters ou em setores, conforme o bloco seja maior ou
 menor que o cluster (`:24-28`).
 
 **Compressão LZNT1.** Um arquivo comprimido é **reconhecido e a leitura
-recusada** (`volume_ntfs.cpp:680-691`): nunca devolve bytes silenciosamente
+recusada** (`volume_ntfs.cpp:701-712`): nunca devolve bytes silenciosamente
 errados. Um arquivo esparso devolve zeros no buraco. Um arquivo criptografado
 (EFS) também é recusado.
 
@@ -749,6 +971,78 @@ errados. Um arquivo esparso devolve zeros no buraco. Um arquivo criptografado
 **Testes:** `teste_ntfs.cpp`, 44 casos, todos sobre o volume fabricado. O NTFS
 **nunca** foi lido num volume real.
 
+### 6.4 Superbloco ext4 e o cartão SD do Raspberry Pi (slide 17)
+
+**Arquivos:** `include/disco/arquivos/ext4.hpp`,
+`src/arquivos/ext4/superbloco.cpp`; `include/disco/arquivos/raspberry.hpp`,
+`src/arquivos/raspberry/fabrica_rpi.cpp`; comandos `imagem-rpi` e `superbloco`
+(`src/cli/comandos_rpi.cpp`). Entrou no `master` pelo merge `dfee2ae`.
+
+**Escopo declarado: só o superbloco.** O leitor identifica o sistema de
+arquivos, decodifica os campos e confere a soma crc32c, mas **não** percorre
+diretórios, não lê i-nodes e não segue extents. Por isso o ext4 **não**
+implementa `SistemaDeArquivos`: fingir que implementa, devolvendo listas
+vazias, seria pior do que dizer que não. `ls` numa partição ext recusa e
+aponta o comando `superbloco`.
+
+Três particularidades que valem a explicação:
+
+- o superbloco fica no **byte 1024** do volume, qualquer que seja o bloco (os
+  primeiros 1024 bytes ficam livres para um setor de boot de outro sistema);
+- o tamanho do bloco não é gravado, grava-se o **expoente**:
+  `bloco = 2^(10 + s_log_block_size)`;
+- as características vêm em **três máscaras**: `compat` (quem não conhece pode
+  ignorar), `incompat` (quem não conhece **não pode montar**) e `ro_compat`
+  (quem não conhece só monta para leitura). ext2, ext3 e ext4 têm a mesma
+  mágica `0xEF53`; o programa decide a variante pelas características
+  (`SuperblocoExt4::variante`): qualquer bit `incompat` ou `ro_compat` que o
+  ext3 não conhece faz do volume um ext4.
+
+**Conferido contra um superbloco real.** `tests/teste_ext4.cpp` guarda os 1024
+bytes que o `mke2fs` 1.47.0 (e2fsprogs, Ubuntu no WSL) gravou com as opções do
+Raspberry Pi OS, e os valores esperados são os que o `dumpe2fs -h` imprimiu,
+inclusive a soma de verificação. Essa conferência no WSL foi feita por quem
+desenvolveu a frente e não foi repetida.
+
+**O cartão sem hardware.** O projeto não tem um Raspberry Pi. `imagem-rpi`
+**gera**, pela camada 1, o *layout* que o **pi-gen** (o gerador oficial das
+imagens) grava no cartão:
+
+- MBR, com os 4 primeiros bytes do setor 0 sendo o stub `fa f4 eb fd`;
+- partição 1, `bootfs`: FAT32 com cluster de 1 setor, tipo `0x0C`;
+- partição 2, `rootfs`: ext4 sem `64bit` e sem `huge_file`, tipo `0x83`.
+
+**Alinhamento de 8 MiB.** O pi-gen alinha as partições a 8 MiB desde o commit
+`f621f9e` dele (12/03/2025); antes eram 4 MiB, e a `bootfs` começava no LBA
+8192. A fábrica usa 8 MiB e aceita `--alinhamento=4`. Conferido em 10/11:
+
+```
+imagem-rpi rpi.img                   bootfs no LBA 16384, rootfs no LBA 114688
+imagem-rpi rpi4.img --alinhamento=4  bootfs no LBA 8192,  rootfs no LBA 106496
+particoes rpi.img --detalhe          maior alinhamento ......... 8 MiB
+particoes rpi4.img --detalhe         maior alinhamento ......... 4 MiB
+particoes demo.img --detalhe         maior alinhamento ......... 1 MiB
+```
+
+A linha "maior alinhamento" entrou no commit `317f99a`; antes, `particoes`
+só informava o alinhamento a 1 MiB.
+
+**PARTUUID.** O Linux acha a raiz por `root=PARTUUID=...` no `cmdline.txt`. Num
+disco MBR, o PARTUUID é a **assinatura de disco** do MBR (4 bytes no offset
+440, lidos como inteiro little-endian) em hexadecimal, mais `-01` ou `-02`
+(`partuuidMbr`). Na imagem, os bytes no offset 440 são `e4 91 3a 5c`, e o
+`cmdline.txt` gravado na `bootfs` diz `root=PARTUUID=5c3a91e4-02`, coerente
+(`disco-cli cat rpi.img \cmdline.txt --particao=1`).
+
+**O que é real e o que é fictício**, como a própria saída declara: o layout, o
+alinhamento e o PARTUUID seguem o pi-gen; `start4.elf`, `fixup4.dat`,
+`kernel8.img` e o `.dtb` são **stubs de texto** (os originais são firmware
+proprietário); do ext4 **só existe o superbloco**, e por isso **a imagem não
+monta no Linux**. A FAT32 gerada **não** passou por `fsck` externo.
+
+**Testes:** `teste_ext4` (14 casos) e `teste_rpi` (14 casos, a imagem lida pelos
+leitores do próprio projeto).
+
 ---
 
 ## 7. Camada 4 — apresentação
@@ -765,11 +1059,12 @@ errados. Um arquivo esparso devolve zeros no buraco. Um arquivo criptografado
 **`abrirAlvo`** (`alvo.cpp:34-92`):
 
 - decide entre disco físico (`\\.\`) e imagem;
-- **recusa escrita no disco do sistema antes de abrir**;
+- **recusa escrita no disco do sistema antes de abrir** (e a camada 1 repete a
+  conferência por identidade, seção 4.2);
 - traduz `--cache`, `--substituicao`, `--escalonador` e `--quantum` para a
   pilha.
 
-**`montarDaLinhaDeComando`** (`alvo.cpp:94-149`) recorta a partição pedida por
+**`montarDaLinhaDeComando`** (`alvo.cpp:94-159`) recorta a partição pedida por
 `--particao=N` e registra as faixas vitais do sistema de arquivos, transladadas
 para o LBA do **disco**.
 
@@ -781,7 +1076,7 @@ para o LBA do **disco**.
 Na imagem de demonstração, disco = volume + 2048. Exemplo: o cluster 4 de
 `RELATORI.TXT` está no LBA 2050 do volume, que é o LBA 4098 do disco.
 
-**`editar`** (`comandos_editar.cpp:181-301`). Antes de gravar, o comando:
+**`editar`** (`comandos_editar.cpp:181-308`). Antes de gravar, o comando:
 
 - exige `--escrita` (sem ela, código 2);
 - confere a proteção **antes** de pedir confirmação (código 3 se for faixa
@@ -792,7 +1087,7 @@ Na imagem de demonstração, disco = volume + 2048. Exemplo: o cluster 4 de
 Depois de gravar, relê o meio **por baixo do cache**. O journal fica em
 `<alvo>.desfazer.txt`.
 
-**`desfazer`** (`:307-414`):
+**`desfazer`** (`:314-421`):
 
 - recusa desfazer se o disco mudou desde a escrita, a menos que se use
   `--forcar`;
@@ -801,8 +1096,10 @@ Depois de gravar, relê o meio **por baixo do cache**. O journal fica em
 ### 7.2 GUI (`src/ui/`)
 
 - **Janela:** Win32 + OpenGL 3 + ImGui com docking (`aplicativo.cpp`).
-- **Doze painéis:** dispositivo, partições, navegação, clusters, mapa,
-  hexadecimal, cache, escalonador, tarefas, travas, desfazer e ajuda.
+- **Treze painéis:** dispositivo, partições, navegação, clusters, mapa,
+  hexadecimal, cache, escalonador, escalonador de CPU, tarefas, travas, desfazer
+  e ajuda. O de CPU (`painel_escalonador_cpu.cpp`) foi **compilado, mas nunca
+  aberto na tela**. Não há painel para o vetor de eventos.
 - **`Sessao`** (`sessao.cpp`) é o estado compartilhado. Ao trocar de alvo,
   **cancela e espera** as tarefas antes de destruir o dispositivo
   (`:7-15`), para evitar uso de memória liberada.
@@ -811,16 +1108,23 @@ Depois de gravar, relê o meio **por baixo do cache**. O journal fica em
   um popup próprio de confirmação.
 - **Abertura pela linha de comando:** `diskeditor.exe demo.img` abre o alvo em
   somente leitura (`aplicativo.cpp:463`).
-- **Verificado na tela:** commit `e2d8645` e `PROJETO_DISKEDITOR.md` §9.1.
+- **Verificado na tela:** os doze painéis originais, commit `e2d8645` e
+  `PROJETO_DISKEDITOR.md` §9.1.
 
 ### 7.3 Modo didático (`src/didatico/`)
 
-São 107 `Topico`s em 17 unidades. Cada um liga o **conceito do slide**, a
-**estrutura real** e o **comando que mede**. A procedência é marcada como
-"slide" ou "extensão" (`didatico.hpp:17-23`).
+São 115 `Topico`s em 17 unidades: 105 dos slides e 10 de extensão. Cada um
+liga o **conceito do slide**, a **estrutura real** e o **comando que mede**. A
+procedência é marcada como "slide" ou "extensão" (`didatico.hpp:17-23`).
 
-As 8 extensões são: escalonamento de disco, RAID, seek e latência, algoritmo
-ótimo, GPT, alinhamento, UEFI e wear leveling.
+As 10 extensões são: escalonamento de disco, RAID, seek e latência, algoritmo
+ótimo, GPT, alinhamento, UEFI, wear leveling, PARTUUID e superbloco ext4.
+
+Em 10/11 (commit `aa87294`) três unidades foram religadas aos módulos novos:
+o slide 05 ganhou cinco tópicos de interrupção (comando `eventos`); os tópicos
+do slide 10 passaram a apontar para o comando `cpu` (o escalonador de E/S
+ficou como segunda aplicação), com um tópico novo de preemptivo × não
+preemptivo; e os do slide 17 passaram a usar a imagem do cartão do Pi.
 
 Comandos: `disco-cli didatico --ementa`, `didatico <id>` e
 `didatico --unidade=N`.
@@ -836,9 +1140,25 @@ interrompe os demais casos, e o executável devolve 0 se tudo passou, que é o
 que o `ctest` observa. O arquivo temporário leva o PID no nome
 (`prova.hpp:37-55`), para `ctest -j` não misturar arquivos.
 
-Contagem por executável: bytes 8, tarefas 18, travas 37, banqueiro 17, cache 14,
-escalonador 12, desfazer 30, MBR 15, GPT 23, FAT32 27, NTFS 44. **Total: 245.**
-Todos passaram em 03/11/2026, também com `ctest -j 8` repetido dez vezes.
+Contagem por executável, conferida em 10/11/2026 no commit `317f99a`
+(linha `OK  N casos` de cada um):
+
+| Executável | Casos | | Executável | Casos |
+|---|---:|---|---|---:|
+| `teste_bytes` | 8 | | `teste_mbr` | 15 |
+| `teste_tarefas` | 18 | | `teste_gpt` | 23 |
+| `teste_travas` | 37 | | `teste_fat32` | 27 |
+| `teste_banqueiro` | 17 | | `teste_ntfs` | 44 |
+| `teste_escalonador_cpu` | 28 | | `teste_ext4` | 14 |
+| `teste_eventos` | 40 | | `teste_rpi` | 14 |
+| `teste_cache` | 14 | | `teste_seguranca` | 10 |
+| `teste_escalonador` | 12 | | `teste_fuzz` | 3 |
+| `teste_desfazer` | 32 | | **Total** | **356** |
+
+O `teste_fuzz` tem 3 casos `PROVA`, mas o do meio percorre 3000 imagens
+mutadas (seção 8.4). Os 17 passaram em 10/11 com `ctest` sequencial. A
+repetição com `ctest -j 8` dez vezes seguidas foi feita em 03/11, sobre os 245
+casos de então, e **não** foi repetida para os 356.
 
 ### 8.2 As fábricas conferem o leitor
 
@@ -873,7 +1193,7 @@ caso que o mate.
   vítima, anunciava a correção e **não liberava nada**.
 - **Como foi pego.** O `git diff --stat` não fechava com o esperado.
 - **Como foi confirmado.** Compilando a versão do HEAD, o caso "a correção toma
-  à força os recursos da vítima de menor custo" (`teste_travas.cpp:1199`)
+  à força os recursos da vítima de menor custo" (`teste_travas.cpp:1370`)
   **falhava**, enquanto a cópia de trabalho passava os 33 casos.
 - **Lição 1:** a suíte pegava o defeito; o que falhou foi o versionamento.
 - **Lição 2:** com trabalho em paralelo, commitar por caminho explícito, nunca
@@ -903,25 +1223,86 @@ nenhum mutante pudesse vazar para a cópia de trabalho):
 - **Não testável de forma determinística:** não apagar `detidos` da vítima. Só
   se observa na janela entre a correção e o despertar da vítima.
 
+### 8.4 Revisão de segurança: "a imagem é maliciosa" (commit `b2ba751`)
+
+O programa interpreta bytes que vêm de fora: uma imagem baixada, um pendrive
+de procedência desconhecida, um disco com setores corrompidos. Os testes das
+seções anteriores provam que a estrutura **correta** é lida corretamente. A
+revisão prova a outra metade da regra 4: diante de bytes **errados** o
+programa recusa com mensagem, e nunca cai, trava, pede memória absurda porque
+um campo forjado mandou, nem deixa escapar exceção que não seja recusa.
+
+**O fuzzer** (`tests/teste_fuzz.cpp`). Parte de quatro imagens-base das
+fábricas do projeto (FAT32 com MBR; NTFS sem particionamento; MBR com cadeia
+estendida e NTFS; GPT com NTFS) e aplica de 1 a 12 mutações concentradas nas
+estruturas. O operador `new` desse executável recusa alocação acima de 256 MiB,
+o que transforma "tentaria alocar 4 TiB" numa falha observável. A semente é
+fixa, e um caso pode ser reproduzido sozinho pela variável `DISCO_FUZZ_CASO`.
+Execução de 10/11:
+
+```
+fuzz: 3000 casos, semente 0x5EC0D15C, 8.5 s; 140008 etapas, 3643 recusas,
+      2800 montagens, 2857 particoes, 23966 leituras de arquivo, 0 falhas
+```
+
+**Os defeitos**, cada um com um caso em `tests/teste_seguranca.cpp`:
+
+| Camada | Entrada forjada | Consequência antes da correção |
+|---|---|---|
+| 1 | pedido de leitura fora do meio | `Dispositivo::ler` alocava o buffer **antes** de conferir os limites: um campo forjado alocava gigabytes |
+| 1 | `offset + tamanho` em `lerFaixa`/`escreverFaixa` | conferência de estouro de 64 bits acrescentada; o caso é guarda de regressão e já passava |
+| 1 | caminho do disco do sistema em outra grafia | a escrita passava pela comparação de texto (seção 4.2) |
+| 3, NTFS | registro MFT de 2³⁰ bytes no setor de boot | alocação absurda; agora registro e bloco de índice vão até 64 KiB |
+| 3, NTFS | tamanho de cluster que estoura 32 bits | o cluster virava zero; agora vai até 2 MiB |
+| 3, NTFS | bloco de índice de tamanho zero | o fluxo de índice inteiro era lido |
+| 3, NTFS | soma de deslocamentos de data runs | estouro de `int64` |
+| 3, FAT32 | posição da área de dados além de 32 bits | estouro na conta do LBA |
+| 3, FAT32 | diretório com entradas cruzadas na mesma cadeia | listagem O(n²), 203 s no caso de teste; agora linear, 0,05 s |
+| 2, GPT | posição do vetor de entradas e da cópia | as faixas protegidas não seguiam o que o cabeçalho declara |
+
+São dez casos para nove defeitos: o de `lerFaixa` é guarda de regressão. A
+mensagem do commit lista ainda `$MFT` e `$Bitmap` limitados ao tamanho do
+dispositivo e `$ATTRIBUTE_LIST` não residente de tamanho implausível ignorado.
+Segundo a mesma mensagem, 8 casos falhavam no código anterior; essa
+conferência é do autor da revisão e não foi repetida aqui. Em 10/11 os 10 casos
+passaram, e o do diretório cruzado imprimiu
+`listar \BOMBA: 96000 entradas em 0.10 s`.
+
+**Limite:** o superbloco ext4, que entrou no mesmo dia, não está entre as
+imagens-base do fuzzer.
+
 ---
 
 ## 9. O que foi verificado na prática, e o que não foi
 
 | Afirmação | Situação |
 |---|---|
-| 245 casos passam, também com `ctest -j 8` | **Verificado** (03/11/2026) |
+| 356 casos passam (17 executáveis) | **Verificado** (10/11/2026, `ctest` sequencial) |
+| A suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 356 |
 | Imagem FAT32 da fábrica lida pelo leitor (partições, lacuna de 1 MiB, `?EGREDO.TXT`, nome longo, 12 faixas, espaço livre) | **Verificado** em `.img` |
 | Ciclo `editar` → `desfazer` com SHA-256 idêntico | **Verificado** em `.img`. Em 03/11: original `8316AF1D…E853`, editado `F08A0516…C235`, desfeito `8316AF1D…E853` |
 | Recusa sem `--escrita` (código 2) e na faixa vital (código 3) | **Verificado** em `.img` |
 | Impasse com as quatro condições e prevenção recusando a ordem errada | **Verificado** (`travas`, `travas --prevencao`) |
 | Enumeração de discos sem privilégio | **Verificado** no PC real |
-| Leitura de setor recusada sem elevação | **Verificado** anteriormente (`PROJETO_DISKEDITOR.md` §9.1) |
-| GUI aberta e funcional | **Verificado na tela** (commit `e2d8645`) |
+| Leitura de setor recusada sem elevação | **Verificado** (`PROJETO_DISKEDITOR.md` §9.1, e de novo em 10/11: "Access is denied. (erro 5)", código 2) |
+| GUI aberta e funcional, doze painéis originais | **Verificado na tela** (commit `e2d8645`) |
+| Painel "Escalonador de CPU" | **Compilado, nunca aberto na tela** |
+| Journal da GUI gravado em arquivo | **Compilado, não exercitado na janela** |
+| Escalonamento de CPU: `cpu --comparar`, starvation com e sem envelhecimento, `cpu-io` | **Verificado** na CLI (10/11) |
+| `cpu --medir` separando CPU-bound de I/O-bound | **Ruidoso**: o CRC32 deu 46,9%, 54,5%, 73,3% e 60,1% de E/S em quatro execuções |
+| Vetor de eventos: `eventos`, `--demonstrar`, escrita interrompível com Ctrl-Break (desfeita) e com Ctrl-C (adiado, depois `desfazer --tudo`), SHA-256 original de volta | **Verificado** na CLI (10/11), **por injeção** (`--injetar`) |
+| Ctrl-C real entregue pelo Windows | **Não verificado**: no ambiente do agente `AttachConsole` falhou com erro 87; o teste usa `simularSinal`, que chama a mesma rotina |
+| Remoção física do dispositivo durante uma operação | **Só simulada**, por injeção |
+| Imagem do cartão do Pi: bootfs no LBA 16384, `particoes --detalhe` com "maior alinhamento 8 MiB" (4 MiB com `--alinhamento=4`), PARTUUID coerente com o `cmdline.txt`, crc32c do superbloco | **Verificado** na CLI (10/11) |
+| Leitor de superbloco contra `mke2fs`, `dumpe2fs` e `blkid` reais | **Verificado no WSL** por quem desenvolveu a frente (commit `7de9e59`); não repetido |
+| A imagem do Pi montar no Linux | **Não monta**, por construção: do ext4 só existe o superbloco |
+| FAT32 da imagem do Pi por `fsck` externo | **Não feito** |
+| Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** (10/11); os 80 000 casos citados no commit `b2ba751` não foram repetidos |
 | NTFS | **Só sobre o volume fabricado** dos testes |
 | GPT | **Só sobre GPTs fabricadas** nos testes |
 | Ler a GPT, a partição EFI e o `C:` deste PC | **Não feito**: exige administrador |
-| Escrever em pendrive ou VHD | **Não feito** |
-| ext4, LZNT1, exFAT, busca de bytes, edição por caminho | **Não implementado** |
+| Escrever em pendrive ou VHD | **Não feito**: `scripts/teste-alvo-fisico.ps1` está pronto, mas **não foi executado** |
+| ext4 além do superbloco, LZNT1, exFAT, busca de bytes, edição por caminho | **Não implementado** |
 
 **Ressalva sobre medidas.** `tarefas --comparar` na imagem de 64 MiB dura
 microssegundos e a ocupação oscila muito. Em 03/11 deu 4,7% × 90,5%; outra vez
@@ -937,6 +1318,7 @@ pode dar outra coisa. Para o número do slide 05, cite o teste (~30% × 85-100%)
 | 02 p.16-18 | Hierarquia, cache | `CacheDeSetores` |
 | 02 p.25 | Boot, MBR | `mbr.cpp` |
 | 05 p.4 | 30% × 90% | `GerenciadorDeTarefas` mono × multi |
+| 05 | Interrupção × exceção, vetor, máscara, prioridade, os cinco passos | `DespachanteDeEventos`, `escreverComInterrupcoes`, sondas; comando `eventos` |
 | 05 p.20 | Buffering | Cache e leitura em blocos (não há DMA nem OVERLAPPED) |
 | 06 p.7-10 | Instrução privilegiada, modo usuário × kernel | `CreateFileW` → `ERROR_ACCESS_DENIED`; `processoElevado` |
 | 07 p.4, 18, 21 | PCB, listas, transições | `DescritorDeTarefa`, `prontos`/`espera`, `nomeDaTransicao` |
@@ -944,7 +1326,7 @@ pode dar outra coisa. Para o número do slide 05, cite o teste (~30% × 85-100%)
 | 09 p.3-7 | Test-and-set, espera ocupada, semáforos | `TravaDeGiro`, `Semaforo` |
 | 09 p.11-25 | Deadlock: condições, prevenção, detecção, correção, grafo | `GerenciadorDeTravas` |
 | 09 p.15-16, 26-29 | Banqueiro | `Banqueiro` |
-| 10 p.5-20 | FIFO, SJF, circular, prioridade, múltiplas filas | `EscalonadorDeIO` |
+| 10 p.5-20 | FIFO, SJF/SRTF, circular, prioridade, múltiplas filas, preemptivo × não preemptivo, starvation | `EscalonadorDeCpu` e comando `cpu`; as mesmas políticas sobre requisições de disco no `EscalonadorDeIO` |
 | 11 p.18-33 | Partições, fragmentação externa, first/best-fit | Lacunas, `segmentosLivres`, `DispositivoDeVolume` |
 | 12 p.16-30 | Paginação, ETP, page fault, working set, substituição | `CacheDeSetores` |
 | 13 p.8-10 | Proteção R/W | `FaixaProtegida` |
@@ -953,7 +1335,7 @@ pode dar outra coisa. Para o número do slide 05, cite o teste (~30% × 85-100%)
 | 15 p.23-24 | Cache de disco, write-through | `PoliticaDeEscrita` |
 | 16 p.6-20 | Cluster, slack, FAT12/16/32, CHS, VFAT | FAT32 |
 | 16 p.21-22 | NTFS, journaling | NTFS; `RegistroDeDesfazer` |
-| 17 p.20 | Cartão SD | **não implementado** (exigiria ext4) |
+| 17 | Cartão SD, firmware, alinhamento em flash | Fábrica do cartão do Pi (`imagem-rpi`), superbloco ext4 (`superbloco`); o cartão físico nunca foi lido |
 
 ---
 
@@ -975,7 +1357,7 @@ só concede esse acesso a um token elevado.
 - o núcleo confere o direito e devolve `ERROR_ACCESS_DENIED` (erro 5).
 
 Perguntar **quais** discos existem não é privilegiado: abre-se com acesso zero
-(`disco_fisico_windows.cpp:354-360`). **Ler** é. O programa não pede elevação
+(`disco_fisico_windows.cpp:401-407`). **Ler** é. O programa não pede elevação
 de propósito, porque um programa que escreve em setor cru não deve rodar
 elevado por padrão.
 
@@ -1027,8 +1409,9 @@ isola e **exibe**, mas **não os desmonta**.
 **Para que serve o alinhamento a 1 MiB?**
 
 Uma partição que não começa num múltiplo do bloco de apagamento da flash
-obriga leitura e regravação extra a cada escrita. O comando `particoes`
-relata isso.
+obriga leitura e regravação extra a cada escrita. `particoes --detalhe` relata
+o alinhamento a 1 MiB e, desde o commit `317f99a`, o **maior** alinhamento da
+partição: 1 MiB na imagem de demonstração, 8 MiB na do Raspberry Pi.
 
 ### Sobre FAT32
 
@@ -1134,7 +1517,7 @@ quatro são **conferidas no estado real**, e não afirmadas.
 
 Ordem total de aquisição, que ataca a espera circular. Se todos pedem em ordem
 crescente, não pode haver ciclo. As outras vias custariam caro
-(`gerenciador_travas.cpp:17-22`):
+(`gerenciador_travas.cpp:17-27`):
 
 - tirar a exclusão mútua exigiria que o volume fosse compartilhável;
 - pedir tudo de uma vez travaria o volume durante toda a edição;
@@ -1208,7 +1591,7 @@ Em monotarefa a única thread fica parada em cada espera de E/S. No pool,
 enquanto uma tarefa espera, outra processa. Na imagem pequena o número oscila;
 o teste mostra ~30% × 85-100%.
 
-### Sobre escalonamento
+### Sobre escalonamento de E/S
 
 **Por que o escalonador fica abaixo do cache?**
 
@@ -1273,6 +1656,165 @@ considerar a operação feita, permitem o rollback. Diferenças em relação a u
 
 O `desfazer` recusa, porque restaurar apagaria a escrita posterior. Exige
 `--forcar`.
+
+### Sobre interrupções e o vetor de eventos
+
+**O programa trata interrupções de verdade?**
+
+Não. Ele reproduz o **mecanismo** do slide 05 em modo usuário: vetor indexado
+pelo número do evento, máscara, prioridade, pendentes e os cinco passos. Nada
+roda em modo núcleo e nada toca a IDT. O que existe de real é o Ctrl-C do
+console, que o Windows entrega por `SetConsoleCtrlHandler`, e as falhas reais
+de E/S, que o observador da camada 1 transforma em eventos.
+
+**Qual a diferença entre exceção e interrupção no seu programa?**
+
+A **causa**. Exceção (síncrona) nasce da própria operação, sempre no mesmo
+ponto: setor ilegível, CRC da GPT errado, fixup incorreto. É despachada na hora.
+Interrupção (assíncrona) vem de fora e a qualquer momento: Ctrl-C, Ctrl-Break,
+remoção do pendrive, temporizador. Fica pendente até a próxima fronteira.
+
+**Onde a analogia da interrupção não vale?**
+
+Em quatro pontos, e todos estão escritos no fim de `vetor_de_eventos.hpp`:
+
+1. não há modo núcleo nem IDT: o Ctrl-C chega por uma thread que o Windows
+   cria, e não por desvio da CPU;
+2. a "fronteira de instrução" é chamada explicitamente pela operação; no
+   hardware a CPU confere a cada instrução, sem o programa pedir;
+3. "salvar o contexto" é guardar o nome da operação, a unidade e a máscara, e
+   não registradores;
+4. a remoção do dispositivo só é percebida quando uma E/S falha; o modo usuário
+   não recebe a interrupção do controlador.
+
+**Por que o Ctrl-C espera e o Ctrl-Break desfaz?**
+
+O Ctrl-C é **mascarável**: a escrita roda numa seção sem interrupções, e ele
+fica adiado até a escrita terminar. O Ctrl-Break é **não mascarável**: passa
+mesmo na seção, aborta a escrita e as unidades já gravadas são desfeitas com o
+conteúdo guardado antes. Nos dois casos o meio fica todo antigo ou todo novo.
+
+**Você testou o Ctrl-C de verdade?**
+
+Não. As demonstrações usam `--injetar`, e o teste usa `simularSinal`, que
+executa a mesma rotina que o Windows chamaria. No ambiente do agente,
+`AttachConsole` falhou com erro 87, e um Ctrl-C real atingiria também o
+`ctest`. A remoção física do pendrive também foi só simulada.
+
+**E DMA, E/S assíncrona?**
+
+Continuam fora. A leitura do disco físico é síncrona (`ReadFile` sem
+`OVERLAPPED`).
+
+### Sobre o escalonador de CPU
+
+**Por que simular em vez de escalonar processos de verdade?**
+
+Porque um programa em modo usuário não escolhe quem o Windows põe na CPU, e
+porque o resultado precisa ser **determinístico** para conferir com a conta do
+exercício. As convenções que mudam o resultado (ordem na fila num mesmo
+instante, desempate, prioridade) estão fixadas no cabeçalho.
+
+**Então nada é medido?**
+
+O `cpu <imagem> --medir` mede: cronometra as rajadas de CPU e de E/S de três
+tarefas reais e as reproduz no simulador. Mas a medida é ruidosa: o CRC32 deu
+entre 46,9% e 73,3% de E/S em quatro execuções, e rajadas abaixo de 1 u.t.
+viram 1 u.t. Para o conceito, use as cargas fixas.
+
+**SJF exige saber a rajada. Isso não é trapaça?**
+
+É a suposição que o slide critica: no simulador a rajada está na carga e é
+conhecida. No escalonador de E/S ela é exata de verdade (o tamanho do pedido em
+setores).
+
+**Mostre a starvation.**
+
+`cpu --carga=starvation --politica=prioridade`: o `LOTE` espera 30 u.t. e só
+roda quando a corrente de prioritários acaba. Com `--envelhecimento
+--intervalo=3`, a prioridade dele melhora a cada 3 u.t. na fila, e ele roda no
+instante 9.
+
+**Qual o compromisso do quantum, em número?**
+
+Na carga `exemplo`, com troca de 1 u.t.: quantum 1 dá 25 trocas e 52,8% de
+utilização, com resposta média 3,6; quantum 8 dá 5 trocas e 84,8%, com resposta
+média 13,0.
+
+**O painel da GUI funciona?**
+
+Foi compilado, mas nunca aberto na tela. A demonstração é pela CLI.
+
+### Sobre o cartão SD do Raspberry Pi e o ext4
+
+**Vocês leram um cartão de Raspberry Pi?**
+
+Não. A imagem é **gerada** com o layout do pi-gen, o gerador oficial: MBR,
+`bootfs` FAT32 e `rootfs` ext4, alinhamento e PARTUUID. Os binários de firmware
+são stubs, e do ext4 só existe o superbloco. A imagem não monta no Linux.
+
+**Por que a partição de boot é FAT32?**
+
+No Pi 4, quem lê o cartão primeiro é a GPU, por um firmware na EEPROM, antes de
+a CPU ARM começar. O firmware precisa de um sistema de arquivos simples, e a FAT
+é o que cabe. É o mesmo motivo de a partição EFI de um PC ser FAT32.
+
+**Por que 8 MiB e não 4 MiB?**
+
+O pi-gen passou a alinhar a 8 MiB em 03/2025 (commit `f621f9e` dele): cartões
+maiores têm bloco de apagamento maior. Uma partição desalinhada faz uma escrita
+cruzar dois blocos de apagamento (write amplification). `--alinhamento=4`
+reproduz as imagens antigas, com a `bootfs` no LBA 8192.
+
+**O que o programa lê do ext4?**
+
+Só o superbloco: geometria, i-nodes, rótulo, UUID, características e a soma
+crc32c. Diretórios, i-nodes e extents ficam de fora, e o programa diz isso em
+vez de fingir.
+
+**O que são as três máscaras?**
+
+`compat` pode ser ignorada por quem não a conhece; `incompat` impede a
+montagem; `ro_compat` permite montar só para leitura. É o jeito de o formato
+evoluir sem quebrar leitores antigos, e é o que separa ext3 de ext4, que têm a
+mesma mágica `0xEF53`.
+
+**Como você sabe que o leitor está certo, se escreveu a fábrica também?**
+
+Para o ext4, o teste usa um superbloco gravado pelo `mke2fs` real, com os
+valores conferidos no `dumpe2fs`. Para a FAT32 da imagem do Pi, esse risco
+continua: ela não passou por `fsck` externo.
+
+### Sobre a revisão de segurança
+
+**O que é "a imagem é maliciosa"?**
+
+A premissa de que os bytes podem ter sido forjados para derrubar o programa. A
+regra 4 diz que estrutura inválida é relatada, e não lançada; a revisão
+procurou onde isso não valia e achou nove defeitos. Cada um ganhou um caso de
+teste; segundo o commit, oito desses casos falhavam antes da correção, e um é
+guarda de regressão.
+
+**Dê um exemplo concreto.**
+
+O NTFS guarda o tamanho do registro MFT no setor de boot. Um valor forjado de
+2³⁰ bytes fazia o programa tentar alocar 1 GiB por registro. Agora o registro é
+limitado a 64 KiB. Outro: um diretório FAT32 com entradas cruzadas levava 203 s
+para listar (O(n²)); agora leva 0,05 s.
+
+**O que é o fuzzer e o que ele garante?**
+
+Ele aplica mutações aleatórias, mas reproduzíveis, às estruturas de quatro
+imagens-base e confere que o programa só recusa, nunca cai nem trava. 3000
+casos, 0 falhas, em 10/11. Ele não garante ausência de defeitos: só que nenhum
+apareceu nesses casos. O ext4 não está entre as imagens-base.
+
+**O disco do sistema estava mesmo protegido antes?**
+
+Pela comparação de texto do caminho, e ela falhava: `//./PhysicalDrive0` ou o
+nome em minúsculas passavam. Agora a camada 1 compara o **número do disco
+físico** e, na dúvida, recusa. Na prática o Windows também recusa a escrita em
+setores de um volume montado, mas o programa não depende disso.
 
 ### Sobre testes e engenharia
 
@@ -1364,6 +1906,33 @@ levantamento. As outras continuam valendo.
 10. **Os números de RETOMAR variam.** "~125 mil giros" e "31% × 81-96%" mudam a
     cada execução; em 03/11 foram 84 067 giros e 31,9% × 100%. Apresente-os
     como ordem de grandeza.
+
+### Inconsistências encontradas em 10/11
+
+11. **CORRIGIDO. Os tópicos do slide 10 apontavam para o escalonador de E/S.**
+    Até o commit `aa87294`, FIFO, SJF, circular, prioridades, múltiplas filas,
+    turnaround e quantum citavam `bench --escalonador=todas`, isto é,
+    requisições de disco, e não processos. Agora apontam para o comando `cpu`.
+12. **CORRIGIDO. O levantamento da ementa dizia "tipicamente no setor 8192"**
+    para a partição de boot do Raspberry Pi. É o valor anterior a 03/2025;
+    as imagens atuais do pi-gen começam no setor 16384 (8 MiB). Corrigido em
+    `docs/ementa/topicos-11-17.md` no commit `aa87294`.
+13. **CORRIGIDO. `particoes --detalhe` só informava o alinhamento a 1 MiB.**
+    Os 8 MiB da imagem do Pi só se liam pelo LBA inicial. A linha "maior
+    alinhamento" entrou no commit `317f99a`.
+14. **CORRIGIDO. Três tópicos do modo didático citavam
+    `editar demo.img 4098 0 4C494E4841 --escrita` sem `--sim`.** O comando pede
+    confirmação `[s/N]` e, sem terminal, sai com código 1. Os três ganharam
+    `--sim` no commit `317f99a`.
+15. **CORRIGIDO. A recusa do disco do sistema comparava o texto do caminho.**
+    `//./PhysicalDrive0`, o nome em minúsculas e `\\.\C:` passavam. Desde o
+    commit `b2ba751` a camada 1 compara o número do disco físico (seção 4.2).
+16. **Este guia, até esta revisão, apontava linhas do commit `74696ae`.**
+    Vários trechos tinham se deslocado (por exemplo, o trecho que o mutante
+    apagou estava citado em `gerenciador_travas.cpp:512-516` e hoje está em
+    `:517-521`). As referências foram remapeadas para o `317f99a`; as da seção
+    12 continuam apontando o código **antigo**, de propósito, porque descrevem
+    o que estava errado.
 
 Nenhuma afirmação de E/S assíncrona aparece neste guia: a leitura é síncrona,
 com `ReadFile` sem `OVERLAPPED`. Os 440 bytes de boot são **exibidos, não

@@ -1,7 +1,9 @@
 # DiskEditor — Roteiro da apresentação (15 a 20 min)
 
-As saídas esperadas abaixo foram obtidas rodando os comandos de verdade em
-03/11/2026, com `build\disco-cli.exe`, sobre uma imagem recém-criada.
+As saídas esperadas abaixo foram obtidas rodando os comandos de verdade sobre
+uma imagem recém-criada: as das partes 1 a 7 em 03/11/2026, e as das partes
+6b, 8 e 10 (vetor de eventos, escalonamento de CPU e cartão do Raspberry Pi)
+em 10/11/2026, no commit `317f99a`.
 
 Duas coisas mudam a cada execução: o horário das anotações e os tempos em ms.
 Todo o resto é determinístico, porque a fábrica grava sempre os mesmos bytes.
@@ -13,9 +15,9 @@ Explicação de fundo para cada tópico: `docs/GUIA_DO_PROJETO.md`.
 
 ```powershell
 cd C:\Users\henri\Documents\diskeditor
-.\compilar.ps1 -Testar                        # 11 executáveis OK, 245 casos
+.\compilar.ps1 -Testar                        # 17 executáveis OK, 356 casos
 mkdir C:\Users\henri\demo -Force; cd C:\Users\henri\demo
-Remove-Item demo.img, demo.img.desfazer.txt -ErrorAction SilentlyContinue
+Remove-Item demo.img, demo.img.desfazer.txt, rpi.img -ErrorAction SilentlyContinue
 $C = "C:\Users\henri\Documents\diskeditor\build\disco-cli.exe"
 & $C criar-imagem demo.img --tamanho=64
 ```
@@ -33,11 +35,15 @@ demo falhe:
 & $C travas >> saidas.txt
 & $C travas --prevencao >> saidas.txt
 & $C banqueiro >> saidas.txt
+& $C eventos --demonstrar >> saidas.txt
+& $C cpu --comparar >> saidas.txt
+& $C cpu --carga=starvation --politica=prioridade --envelhecimento --intervalo=3 >> saidas.txt
 ```
 
 Deixe também abertos no editor: `docs/GUIA_DO_PROJETO.md`,
-`src/nucleo/gerenciador_travas.cpp` (linha 466, `corrigir`) e
-`src/arquivos/ntfs/registro_mft.cpp` (linha 86, `aplicarFixup`).
+`src/nucleo/gerenciador_travas.cpp` (linha 471, `corrigir`),
+`src/arquivos/ntfs/registro_mft.cpp` (linha 86, `aplicarFixup`) e o fim de
+`include/disco/nucleo/vetor_de_eventos.hpp` (os limites da analogia).
 
 Use fonte grande no terminal e uma janela larga: as tabelas têm até 110
 colunas.
@@ -46,20 +52,34 @@ colunas.
 
 ## Visão geral do tempo
 
+**Proposta de 10/11/2026.** Os comandos novos (`eventos`, `cpu`,
+`imagem-rpi`, `superbloco`) não cabem somados aos 20 minutos de antes; eles
+entram **no lugar** de partes mais fracas. O escalonamento de CPU substitui o
+antigo bloco opcional de cache e escalonamento de E/S, porque é o objeto que o
+slide 10 de fato descreve; a interrupção entra logo depois da escrita segura,
+reaproveitando a mesma imagem e o mesmo SHA-256; o cartão do Pi ocupa o lugar
+da limitação "ext4 não existe". O tempo sai de cortes nas partes 2, 4, 5, 6 e
+7, e a GUI passa a opcional.
+
 | # | Parte | Tempo | Acumulado |
 |---|---|---|---|
 | 1 | Abertura: o problema e a tese | 1,5 min | 1,5 |
-| 2 | Arquitetura em camadas | 2 min | 3,5 |
-| 3 | Privilégio: modo usuário × núcleo | 1 min | 4,5 |
-| 4 | Partições e o MBR em hexadecimal | 2,5 min | 7 |
-| 5 | FAT32 lida do disco cru | 3 min | 10 |
-| 6 | Escrita segura: journal e desfazer | 3 min | 13 |
-| 7 | Deadlock e banqueiro | 3 min | 16 |
-| 8 | (opcional) Cache e escalonamento | 1,5 min | 17,5 |
-| 9 | Interface gráfica | 1 min | 18,5 |
-| 10 | Limitações e fechamento | 1,5 min | 20 |
+| 2 | Arquitetura em camadas | 1,5 min | 3 |
+| 3 | Privilégio: modo usuário × núcleo | 1 min | 4 |
+| 4 | Partições e o MBR em hexadecimal | 2 min | 6 |
+| 5 | FAT32 lida do disco cru (`ls` + `clusters`) | 2 min | 8 |
+| 6 | Escrita segura: journal e desfazer | 2,5 min | 10,5 |
+| 6b | Interrupção: Ctrl-Break desfaz a escrita | 1,5 min | 12 |
+| 7 | Deadlock e banqueiro | 2,5 min | 14,5 |
+| 8 | Escalonamento de CPU | 2 min | 16,5 |
+| 9 | (opcional) Interface gráfica | 0,5 min | 17 |
+| 10 | O cartão SD do Raspberry Pi | 1,5 min | 18,5 |
+| 11 | Limitações e fechamento | 1,5 min | 20 |
 
-**Se o tempo apertar:** corte a parte 8 e reduza a 5 a `ls` + `clusters`.
+**Se o tempo apertar:** corte a parte 9, reduza o banqueiro (parte 7) a uma
+frase e, na parte 4, pule o `hex`. As partes 3, 6, 6b e 7 são as mais fortes.
+O antigo bloco de cache e escalonamento de E/S (`bench`) ficou no fim, como
+reserva para perguntas.
 
 ---
 
@@ -75,12 +95,12 @@ colunas.
   memória virtual, o escalonador de E/S **é** a fila de prontos, o registro de
   desfazer **é** um journal, e o deadlock acontece entre recursos reais do
   programa."
-- "Os números: C++20, sem biblioteca além do ImGui, dois executáveis estáticos
-  e 245 casos de teste."
+- "Os números: C++20, sem biblioteca além do ImGui, dois executáveis estáticos,
+  27 comandos e 356 casos de teste."
 
 ---
 
-## 2. Arquitetura (2 min)
+## 2. Arquitetura (1,5 min)
 
 **O que mostrar:** o diagrama de camadas (seção 2 do guia), na tela ou num
 slide.
@@ -130,7 +150,7 @@ termina com código 2 e "Access is denied. (erro 5)", como registrado em
 
 ---
 
-## 4. Partições e o MBR em hexadecimal (2,5 min) — slides 02, 14 e 16
+## 4. Partições e o MBR em hexadecimal (2 min) — slides 02, 14 e 16
 
 ```powershell
 & $C particoes demo.img
@@ -174,12 +194,12 @@ Aponte as duas últimas linhas da saída:
 - "O 1 MiB antes da partição é fragmentação externa do meio, e o alinhamento a
   1 MiB importa para flash."
 - "No disco real deste PC a tabela é GPT. O leitor de GPT confere dois CRC32 e a
-  cópia de segurança no fim do disco, com 22 casos de teste. Mas ele **ainda
+  cópia de segurança no fim do disco, com 23 casos de teste. Mas ele **ainda
   não leu o disco real**, porque isso exige administrador."
 
 ---
 
-## 5. FAT32 lida do disco cru (3 min) — slides 15 e 16
+## 5. FAT32 lida do disco cru (2 min) — slides 15 e 16
 
 ```powershell
 & $C ls demo.img --particao=1 --apagados
@@ -240,7 +260,7 @@ Mostre que é o mesmo espaço livre nas três representações do slide 15
 
 ---
 
-## 6. Escrita segura: journal e desfazer (3 min) — slides 13, 15 e 16
+## 6. Escrita segura: journal e desfazer (2,5 min) — slides 13, 15 e 16
 
 **Atenção ao LBA.** `clusters` mostra o LBA **do volume** (2050). `editar` usa o
 LBA **do disco**: 2048 + 2050 = **4098**.
@@ -318,7 +338,48 @@ resumo: 1 de 1 desfeita(s); 512 bytes conferidos, 0 divergente(s)
 
 ---
 
-## 7. Deadlock e banqueiro (3 min) — slide 09
+## 6b. Interrupção: Ctrl-Break desfaz a escrita (1,5 min) — slide 05
+
+Continue na mesma `demo.img`, logo depois do `desfazer` da parte 6 (SHA-256
+de volta a `8316AF1D...`).
+
+```powershell
+& $C eventos --demonstrar | Select-Object -First 14
+& $C eventos demo.img --escrita --escrever=6000 -n 8 --byte=0x55 --injetar=ctrl-break@3
+$LASTEXITCODE                                  # 3: a escrita foi desfeita
+Get-FileHash demo.img -Algorithm SHA256        # 8316AF1D...E853 (o original)
+```
+
+**Saída esperada (trechos, 10/11/2026):**
+
+```
+ordem de atendimento esperada: Ctrl-Break (na secao, porque e NMI);
+depois remocao (15), Ctrl-C (8), Ctrl-C (8, empate por chegada) e
+temporizador (4), embora o temporizador tenha chegado primeiro.
+
+desfecho: desfeita  (3 de 8 unidades gravadas, 3 desfeitas)
+motivo: evento nao mascaravel antes da unidade 3
+      1 salva contexto: operacao 'escrita de 8 setores a partir do LBA 6000' na unidade 3 ...
+      2 identifica a origem: evento 7 (Ctrl-Break), assincrono (interrupcao), NAO mascaravel ...
+      3 obtem o endereco no vetor: vetor[7] -> tratarCtrlBreak
+      4 trata: Ctrl-Break: a escrita em curso e abortada e desfeita ...
+      5 restaura contexto: ...; mascara restaurada
+```
+
+**O que falar:**
+
+- "É o vetor de interrupção do slide 05: o número do evento indexa a tabela,
+  e a rotina está na posição. Os cinco passos aparecem na ordem do slide."
+- "O Ctrl-C é mascarável: dentro da escrita ele **espera** ela terminar. O
+  Ctrl-Break é não mascarável: aborta e **desfaz** o que já foi gravado. O
+  SHA-256 continua o original."
+- **Dizer sem ser perguntado:** "É uma analogia em modo usuário. Não toca a
+  IDT, a fronteira de instrução é um ponto que a operação chama, e o evento
+  aqui foi **injetado**: o Ctrl-C real do Windows não foi verificado."
+
+---
+
+## 7. Deadlock e banqueiro (2,5 min) — slide 09
 
 ```powershell
 & $C travas
@@ -391,7 +452,159 @@ preço é uma obrigação de projeto."
 
 ---
 
-## 8. (Opcional) Cache e escalonamento (1,5 min) — slides 10 e 12
+## 8. Escalonamento de CPU (2 min) — slide 10
+
+```powershell
+& $C cpu --comparar | Select-Object -Last 14
+& $C cpu --carga=starvation --politica=prioridade | Select-String "GANTT" -Context 0,2
+& $C cpu --carga=starvation --politica=prioridade --envelhecimento --intervalo=3 | Select-String "GANTT" -Context 0,2
+```
+
+**Saída esperada (trechos, 10/11/2026):**
+
+```
+  politica               preem. turnaround   espera  resposta espera max trocas
+  fifo                   nao         17.00    11.40     11.40        22      4
+  srtf                   sim         12.20     6.60      4.40        17      5
+  circular               sim         18.60    13.00      6.00        14      8
+
+  |H1      |H2      |H3      |H4      | ... |H10     |LOTE |      sem envelhecimento: LOTE espera 30
+  |H1      |H2      |H3      |LOTE |H4      | ... |H10     |      com envelhecimento: LOTE roda em 9
+```
+
+**O que falar:**
+
+- "São processos com rajadas de CPU e E/S disputando um processador, como nos
+  exercícios. É uma simulação **de propósito**: o resultado precisa ser
+  determinístico para bater com a conta feita à mão."
+- "SRTF tem a menor média; o circular, a pior média mas a menor espera máxima.
+  É o compromisso do quantum: justiça em troca de trocas de contexto."
+- "Sem envelhecimento o processo de lote só roda quando a corrente de
+  prioritários acaba: starvation. Com envelhecimento, a prioridade dele sobe
+  enquanto espera, e ele roda no instante 9."
+- Se perguntarem do programa real: "`cpu demo.img --medir` cronometra três
+  tarefas reais, mas a medida é ruidosa nesta máquina; por isso o conceito é
+  mostrado com cargas fixas."
+
+---
+
+## 9. (Opcional) Interface gráfica (0,5 min)
+
+```powershell
+& "C:\Users\henri\Documents\diskeditor\build\diskeditor.exe" demo.img
+```
+
+**O que mostrar:**
+
+- o painel de partições;
+- o hexadecimal no setor 0 (a frase "DiskEditor FURB - imagem de teste - nao
+  bootavel" aparece nos primeiros bytes);
+- os painéis de cache e de tarefas.
+
+**O que falar:** "São treze painéis ancoráveis no modelo do ImHex. A navegação
+não sabe se o volume é FAT32 ou NTFS: só chama a interface comum. A janela
+abriu em somente leitura."
+
+**Se editar pela GUI**, o journal vai para `<imagem>.desfazer.txt`, o mesmo
+arquivo da CLI (corrigido em 03/11; veja a seção 12 do guia). Mesmo assim, a
+demonstração de edição é mais segura pela CLI, que mostra cada passo no terminal.
+
+---
+
+## 10. O cartão SD do Raspberry Pi, sem hardware (1,5 min) — slide 17
+
+```powershell
+Remove-Item rpi.img -ErrorAction SilentlyContinue
+& $C imagem-rpi rpi.img | Select-Object -First 5
+& $C particoes rpi.img --detalhe | Select-String "maior alinhamento"
+& $C cat rpi.img \cmdline.txt --particao=1
+& $C superbloco rpi.img --particao=2 | Select-Object -First 10
+```
+
+**Saída esperada (trechos, 10/11/2026):**
+
+```
+MBR no LBA 0: assinatura de disco 0x5C3A91E4, stub fa f4 eb fd
+LBA 1..16383: lacuna de alinhamento (8.00 MiB) - nenhum dado, so alinhamento
+particao 1: LBA 16384, 48.00 MiB, tipo 0x0C, FAT32 'bootfs', PARTUUID 5c3a91e4-01
+  maior alinhamento ......... 8 MiB
+console=serial0,115200 console=tty1 root=PARTUUID=5c3a91e4-02 rootfstype=ext4 fsck.repair=yes rootwait
+sistema de arquivos ........ ext4 (pelas caracteristicas; 0xEF53 e comum a ext2/3/4)
+soma de verificacao ........ confere (crc32c)
+```
+
+**O que falar:**
+
+- "A imagem segue o gerador oficial, o pi-gen: MBR, partição de boot FAT32 e
+  raiz ext4, alinhadas a 8 MiB, que é o valor desde 2025. Antes eram 4 MiB."
+- "No Pi 4, quem lê o cartão primeiro é a GPU, não a CPU. Por isso o boot é
+  FAT32: é simples o bastante para um firmware."
+- "O PARTUUID do `cmdline.txt` é a assinatura do MBR mais o número da partição.
+  É por ela que o Linux acha a raiz."
+- **Dizer sem ser perguntado:** "Do ext4 só se lê o superbloco, conferido
+  contra o `mke2fs` real. Os binários de firmware são stubs, e a imagem não
+  monta no Linux."
+
+---
+
+## 11. Limitações e fechamento (1,5 min)
+
+**O que falar, com franqueza:**
+
+- "**O que não foi feito:**
+  - o programa nunca leu o disco real deste PC, porque precisa de administrador,
+    e nunca escreveu em pendrive ou VHD; o script que faz as duas coisas
+    (`scripts/teste-alvo-fisico.ps1`) está pronto, mas não foi executado;
+  - do ext4 só se lê o superbloco, e a imagem do Pi não monta no Linux;
+  - o Ctrl-C real do Windows não foi verificado no vetor de eventos, e o
+    painel de CPU da GUI nunca foi aberto na tela;
+  - a descompressão LZNT1 não existe: arquivo comprimido é reconhecido e a
+    leitura é recusada, em vez de devolver bytes errados."
+- "**Como sei que o leitor está certo sem o disco real?** Fabrico FAT32 e NTFS
+  byte a byte, com casos difíceis: fixup, data run com deslocamento negativo,
+  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 356
+  casos. Para o ext4, comparo com um superbloco gravado pelo `mke2fs` real. E
+  um fuzzer muta as estruturas para provar que bytes forjados são recusados,
+  e não derrubam o programa: ele achou nove defeitos, todos corrigidos."
+- "**Testei os testes.** Com teste de mutação: injeta-se um defeito e vê-se se
+  algum teste falha. Num desses, um mutante foi commitado por engano: a
+  correção de impasse deixou de liberar a vítima. A suíte pegava o defeito, e a
+  lição foi de versionamento: nunca `git add -A` com trabalho em paralelo."
+- **Fechamento:** "O trabalho mede os conceitos em vez de descrevê-los. Cada
+  número vem com o conceito do slide ao lado, e `disco-cli didatico --ementa`
+  separa o que é ementa do que é extensão."
+
+---
+
+## Plano B
+
+| Falha | Ação |
+|---|---|
+| `disco-cli.exe` não abre | Rode `.\compilar.ps1 -Alvo disco-cli`. Se o toolchain falhar, mostre `saidas.txt` |
+| `criar-imagem` diz "ja existe" | `Remove-Item demo.img, demo.img.desfazer.txt` e repita |
+| SHA não volta ao original | Havia um `demo.img.desfazer.txt` antigo ou uma edição anterior. Recrie a imagem (seção 0) e explique o porquê |
+| `desfazer` diz RECUSADO | O disco mudou depois da escrita: é a proteção funcionando. Explique-a e use `--forcar` só se pedirem |
+| `travas` sem impasse | Muito improvável: o cenário é armado com sincronização e foi estável em execuções repetidas. Rode de novo; se persistir, mostre o teste `.\build\teste_travas.exe` (37 casos, inclui o impasse de 2 e de 3 tarefas) |
+| GUI não abre (OpenGL ou monitor) | Pule a parte 9 e cite a verificação na tela do commit `e2d8645` |
+| Projetor corta colunas | Diminua a fonte ou use `| Select-Object -First 25` |
+| Sem tempo | Corte a parte 9 e reduza a 7; mantenha 3, 6, 6b e 7, que são as mais fortes |
+| `eventos` sai com código 3 | É o esperado: 3 significa "escrita desfeita". Confira o SHA-256 |
+| `imagem-rpi` diz "ja existe" | `Remove-Item rpi.img` e repita |
+| Perguntam do Ctrl-C de verdade | Seja honesto: as demonstrações injetam o evento; o Ctrl-C entregue pelo Windows não foi verificado (seção 11 do guia) |
+| Perguntam do disco real | Seja honesto: não foi lido. Mostre `RETOMAR.md` §5 com os comandos exatos e o resultado esperado (GPT com 6 partições, EFI FAT32, `C:` NTFS com cluster de 4 KiB) |
+
+**Prova de que tudo passa, sem demo:**
+
+```powershell
+cd C:\Users\henri\Documents\diskeditor
+Get-ChildItem build\teste_*.exe | ForEach-Object { & $_.FullName | Select-Object -Last 1 }
+```
+
+Saída esperada: dezessete linhas `OK  N casos`, somando 356.
+
+---
+
+## Reserva: cache e escalonamento de E/S (para perguntas) — slides 10 e 12
 
 ```powershell
 & $C bench demo.img --particao=1
@@ -412,75 +625,3 @@ declarado**, e não de cronômetro, e a saída diz isso. SSTF, SCAN e C-SCAN sã
 extensão: não estão nos slides."
 
 ---
-
-## 9. Interface gráfica (1 min)
-
-```powershell
-& "C:\Users\henri\Documents\diskeditor\build\diskeditor.exe" demo.img
-```
-
-**O que mostrar:**
-
-- o painel de partições;
-- o hexadecimal no setor 0 (a frase "DiskEditor FURB - imagem de teste - nao
-  bootavel" aparece nos primeiros bytes);
-- os painéis de cache e de tarefas.
-
-**O que falar:** "São doze painéis ancoráveis no modelo do ImHex. A navegação
-não sabe se o volume é FAT32 ou NTFS: só chama a interface comum. A janela
-abriu em somente leitura."
-
-**Se editar pela GUI**, o journal vai para `<imagem>.desfazer.txt`, o mesmo
-arquivo da CLI (corrigido em 03/11; veja a seção 12 do guia). Mesmo assim, a
-demonstração de edição é mais segura pela CLI, que mostra cada passo no terminal.
-
----
-
-## 10. Limitações e fechamento (1,5 min)
-
-**O que falar, com franqueza:**
-
-- "**O que não foi feito:**
-  - o programa nunca leu o disco real deste PC, porque precisa de administrador;
-    o roteiro de teste está pronto em `RETOMAR.md` §5;
-  - nunca escreveu em pendrive ou VHD;
-  - ext4 não existe, então o cartão SD do Raspberry Pi do slide 17 ficou de
-    fora;
-  - a descompressão LZNT1 não existe: arquivo comprimido é reconhecido e a
-    leitura é recusada, em vez de devolver bytes errados."
-- "**Como sei que o leitor está certo sem o disco real?** Fabrico FAT32 e NTFS
-  byte a byte, com casos difíceis: fixup, data run com deslocamento negativo,
-  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 245
-  casos."
-- "**Testei os testes.** Com teste de mutação: injeta-se um defeito e vê-se se
-  algum teste falha. Num desses, um mutante foi commitado por engano: a
-  correção de impasse deixou de liberar a vítima. A suíte pegava o defeito, e a
-  lição foi de versionamento: nunca `git add -A` com trabalho em paralelo."
-- **Fechamento:** "O trabalho mede os conceitos em vez de descrevê-los. Cada
-  número vem com o conceito do slide ao lado, e `disco-cli didatico --ementa`
-  separa o que é ementa do que é extensão."
-
----
-
-## Plano B
-
-| Falha | Ação |
-|---|---|
-| `disco-cli.exe` não abre | Rode `.\compilar.ps1 -Alvo disco-cli`. Se o toolchain falhar, mostre `saidas.txt` |
-| `criar-imagem` diz "ja existe" | `Remove-Item demo.img, demo.img.desfazer.txt` e repita |
-| SHA não volta ao original | Havia um `demo.img.desfazer.txt` antigo ou uma edição anterior. Recrie a imagem (seção 0) e explique o porquê |
-| `desfazer` diz RECUSADO | O disco mudou depois da escrita: é a proteção funcionando. Explique-a e use `--forcar` só se pedirem |
-| `travas` sem impasse | Muito improvável: o cenário é armado com sincronização e foi estável em execuções repetidas. Rode de novo; se persistir, mostre o teste `.\build\teste_travas.exe` (33 casos, inclui o impasse de 2 e de 3 tarefas) |
-| GUI não abre (OpenGL ou monitor) | Pule a parte 9 e cite a verificação na tela do commit `e2d8645` |
-| Projetor corta colunas | Diminua a fonte ou use `| Select-Object -First 25` |
-| Sem tempo | Corte as partes 8 e 9; mantenha 3, 6 e 7, que são as mais fortes |
-| Perguntam do disco real | Seja honesto: não foi lido. Mostre `RETOMAR.md` §5 com os comandos exatos e o resultado esperado (GPT com 6 partições, EFI FAT32, `C:` NTFS com cluster de 4 KiB) |
-
-**Prova de que tudo passa, sem demo:**
-
-```powershell
-cd C:\Users\henri\Documents\diskeditor
-Get-ChildItem build\teste_*.exe | ForEach-Object { & $_.FullName | Select-Object -Last 1 }
-```
-
-Saída esperada: onze linhas `OK  N casos`, somando 245.

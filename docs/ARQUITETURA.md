@@ -50,7 +50,11 @@ a disciplina avalia.
        ─────────────────────── só chama a camada 3 e a 0 ───────────────────────
   Camada 3  SISTEMA DE ARQ.  include/disco/arquivos/sistema_arquivos.hpp
                              ├─ VolumeFAT32   src/arquivos/fat32/
-                             └─ VolumeNTFS    src/arquivos/ntfs/
+                             ├─ VolumeNTFS    src/arquivos/ntfs/
+                             ├─ superbloco ext2/3/4   src/arquivos/ext4/  (só o superbloco;
+                             │                         NÃO implementa SistemaDeArquivos)
+                             ├─ fábrica do cartão SD do Raspberry Pi   src/arquivos/raspberry/
+                             └─ sondas de eventos     src/arquivos/sondas_de_eventos.cpp
        ─────────────────────── só chama a camada 2 e a 1 ───────────────────────
   Camada 2  PARTICIONAMENTO  include/disco/particao/tabela_particoes.hpp
                              └─ MBR · GPT (CRC32 + cópia de segurança)
@@ -59,11 +63,15 @@ a disciplina avalia.
                              ├─ DispositivoImagem        (.img)
                              ├─ DiscoFisicoWindows       (\\.\PhysicalDriveN)
                              ├─ DispositivoDeVolume      (recorte: base + limite)
-                             └─ decoradores: RegistroDeDesfazer → CacheDeSetores
-                                                               → EscalonadorDeIO
+                             ├─ decoradores: RegistroDeDesfazer → CacheDeSetores
+                             │                                 → EscalonadorDeIO
+                             └─ observarDispositivo e escreverComInterrupcoes
+                                (dispositivo_observado.cpp: a ponte com os eventos)
        ──────────────────────────── só fala com o SO ──────────────────────────
   Camada 0  NÚCLEO DE APOIO  GerenciadorDeTarefas · GerenciadorDeTravas ·
-                             Banqueiro · bytes (endianness, CRC32, GUID, datas)
+                             Banqueiro · bytes (endianness, CRC32, GUID, datas) ·
+                             EscalonadorDeCpu (processos, simulação determinística) ·
+                             DespachanteDeEventos (o vetor de interrupção)
 ```
 
 ### A pilha de dispositivos é a "máquina de níveis"
@@ -145,7 +153,11 @@ que garante que nenhuma escrita escape do registro de desfazer.
    clusters**, conforme a especificação.
 
 7. **Escrita: somente leitura por padrão.** As regras completas estão na
-   seção 6.
+   seção 6. Duas delas mudaram em 11/2026 e moram na camada 1, e não na
+   interface: o registro de desfazer é salvo **antes** de o setor mudar
+   (write-ahead, commit `c3641ba`), e a escrita no disco do sistema é recusada
+   pela **identidade** do disco físico, e não pelo texto do caminho (commit
+   `b2ba751`).
 
 ---
 
@@ -162,13 +174,18 @@ arquivo de outro.**
 | **FAT32** | `src/arquivos/fat32/*.cpp` (`bpb.cpp`, `diretorio.cpp`, `volume_fat32.cpp`, `fabrica.cpp`), `include/disco/arquivos/fat32.hpp`; `tests/teste_fat32.cpp` | 3 |
 | **NTFS** | `src/arquivos/ntfs/*.cpp` (`setor_de_boot.cpp`, `registro_mft.cpp`, `atributos.cpp`, `data_runs.cpp`, `indice.cpp`, `volume_ntfs.cpp`, `fabrica.cpp`), `include/disco/arquivos/ntfs.hpp`; `tests/teste_ntfs.cpp` | 3 |
 | **Concorrência** | `src/nucleo/gerenciador_tarefas.cpp`, `gerenciador_travas.cpp`, `banqueiro.cpp`; `tests/teste_tarefas.cpp`, `teste_travas.cpp`, `teste_banqueiro.cpp` | 0 |
-| **Interface gráfica** | `src/ui/*.cpp` (`aplicativo.cpp`, `sessao.cpp` e os doze `painel_*.cpp`) | 4 |
+| **Escalonador de CPU** (merge `1a18149`) | `include/disco/nucleo/escalonador_cpu.hpp`, `src/nucleo/escalonador_cpu.cpp`, `src/cli/comandos_cpu.cpp`, `src/ui/painel_escalonador_cpu.cpp`; `tests/teste_escalonador_cpu.cpp` | 0, 4 |
+| **Vetor de eventos** (merge `70c348b`) | `include/disco/nucleo/vetor_de_eventos.hpp`, `src/nucleo/vetor_de_eventos.cpp` (despachante); `include/disco/dispositivo/dispositivo_observado.hpp`, `src/dispositivo/dispositivo_observado.cpp` (observador e escrita interrompível); `include/disco/arquivos/sondas_de_eventos.hpp`, `src/arquivos/sondas_de_eventos.cpp` (sondas); `src/cli/comandos_eventos.cpp`; `tests/teste_eventos.cpp` | 0, 1, 3, 4 |
+| **ext4 e Raspberry Pi** (merge `dfee2ae`) | `include/disco/arquivos/ext4.hpp`, `src/arquivos/ext4/superbloco.cpp`; `include/disco/arquivos/raspberry.hpp`, `src/arquivos/raspberry/fabrica_rpi.cpp`; `src/cli/comandos_rpi.cpp`; `tests/teste_ext4.cpp`, `teste_rpi.cpp` | 3, 4 |
+| **Segurança** (commit `b2ba751`) | `tests/teste_fuzz.cpp` (fuzzer de estruturas) e `tests/teste_seguranca.cpp` (um caso por defeito corrigido). As correções ficaram nos arquivos dos módulos donos. | — |
+| **Interface gráfica** | `src/ui/*.cpp` (`aplicativo.cpp`, `sessao.cpp` e os `painel_*.cpp`, treze desde o painel do escalonador de CPU) | 4 |
 | **Linha de comando** | `src/cli/main.cpp`, `alvo.cpp`, `comandos_discos.cpp`, `comandos_dispositivo.cpp`, `comandos_particoes.cpp`, `comandos_arquivos.cpp`, `comandos_imagem.cpp` | 4 |
 | **Modo didático** | `include/disco/didatico/didatico.hpp`, `src/didatico/*.cpp` (`base.cpp` e os quatro `topicos_*.cpp`); em `src/cli/`: `comandos_mapa.cpp`, `comandos_concorrencia.cpp`, `comandos_bench.cpp`, `comandos_didatico.cpp`, `comandos_editar.cpp` | 4 |
-| **Documentação** | `README.md`, `PROJETO_DISKEDITOR.md`, `docs/ARQUITETURA.md`, `docs/RETOMAR.md`, `docs/ementa/*.md` | — |
+| **Documentação** | `README.md`, `PROJETO_DISKEDITOR.md`, `docs/ARQUITETURA.md`, `docs/RETOMAR.md`, `docs/GUIA_DO_PROJETO.md`, `docs/ROTEIRO_APRESENTACAO.md`, `docs/RELATORIO_FINAL.md`, `docs/ementa/*.md` | — |
 
 Os comandos de medida e de edição (`mapa`, `alocacao`, `slack`, `tarefas`,
-`travas`, `banqueiro`, `bench`, `didatico`, `editar`, `desfazer`, `registro`)
+`travas`, `banqueiro`, `bench`, `didatico`, `editar`, `desfazer`, `registro`;
+`cpu`, `eventos`, `imagem-rpi` e `superbloco` pertencem aos módulos acima)
 ficam em `src/cli/`, mas pertencem ao módulo didático. Cada um deles termina
 com o parágrafo que liga o número medido ao conceito do slide, e esse texto
 precisa ficar coerente com a base de tópicos.
@@ -230,10 +247,12 @@ ainda não implementados**. Só os executáveis que os referenciam é que falham
 Por isso, durante o desenvolvimento em paralelo, cada módulo construiu `disco`
 e o seu próprio `teste_*` desde o primeiro dia, e `disco-cli` e `diskeditor`
 só linkaram quando todos os módulos ficaram prontos. Esse marco foi atingido em
-30/10/2026 (commit `e396704`). Hoje os dois executáveis linkam e os 11
-executáveis de teste passam, com 240 casos: bytes 8, cache 14, escalonador 12,
-MBR 15, GPT 22, desfazer 30, FAT32 27, NTFS 44, tarefas 18, travas 33,
-banqueiro 17.
+30/10/2026 (commit `e396704`). Em 10/11/2026, no commit `317f99a`, os dois
+executáveis linkam sem aviso de compilação e os 17 executáveis de teste
+passam, com 356 casos: bytes 8, tarefas 18, travas 37, banqueiro 17,
+escalonador de CPU 28, eventos 40, cache 14, escalonador 12, desfazer 32,
+MBR 15, GPT 23, FAT32 27, NTFS 44, ext4 14, Raspberry Pi 14, segurança 10 e
+fuzz 3 (o terceiro caso do fuzz percorre 3000 imagens mutadas).
 
 Trabalhando em paralelo, use `-Pasta build-<seumodulo>`: duas invocações do
 Ninja na mesma pasta se atropelam.
@@ -247,19 +266,37 @@ iniciar. As regras são aplicadas pela **camada 1**, não pela interface:
 
 1. **Somente leitura por padrão.** A escrita exige liberação explícita.
 2. **O disco do sistema é somente leitura, sempre.** `listarDiscosDoSistema()`
-   marca qual é (`ehDiscoDoSistema`) consultando onde está o volume de boot. O
-   Windows, de todo modo, recusa a escrita em setores de volume montado —
-   `ERROR_ACCESS_DENIED` —, e a mensagem do programa explica isso.
+   marca qual é (`ehDiscoDoSistema`) consultando onde está o volume de boot.
+   Desde o commit `b2ba751`, a recusa é feita pela **identidade** do
+   dispositivo, na própria camada 1: `abrirDiscoFisico`, ao abrir para escrita,
+   pergunta ao Windows o número do disco físico
+   (`IOCTL_STORAGE_GET_DEVICE_NUMBER`) e o compara com o do disco do sistema;
+   se não conseguir descobrir, recusa. Antes, a comparação era pelo **texto**
+   do caminho, e `//./PhysicalDrive0`, o nome em minúsculas ou `\\.\C:`
+   passavam. O Windows, de todo modo, recusa a escrita em setores de volume
+   montado — `ERROR_ACCESS_DENIED` —, e a mensagem do programa explica isso.
 3. **Faixas vitais protegidas.** Cada sistema de arquivos declara em
    `faixasVitais()` onde estão tabela de partições, FAT, MFT, `$Bitmap` e setor
    de boot. O `RegistroDeDesfazer` **recusa** escrita nelas.
-4. **Registro de desfazer.** Antes de cada escrita, o conteúdo original é lido e
-   guardado com data, LBA, bytes antigos e novos, em arquivo persistente. É a
-   mesma técnica de *journaling* que o programa inspeciona no `$LogFile`.
+4. **Registro de desfazer, gravado antes (write-ahead).** Antes de cada
+   escrita, o conteúdo original é lido e guardado com data, LBA, bytes antigos
+   e novos, em arquivo persistente, e o arquivo é **salvo antes de o setor
+   mudar**: se o registro não puder ser salvo, a escrita não acontece (commit
+   `c3641ba`; antes, o setor era gravado primeiro, e num disco físico o
+   registro falhava depois da escrita). O registro de um disco físico vai para
+   `PhysicalDriveN.desfazer.txt` na pasta atual. É a mesma técnica de
+   *journaling* que o programa inspeciona no `$LogFile`.
 5. **Confirmação explícita**, com hexdump de antes e depois.
 6. **Verificação após gravar.** O setor é relido e comparado.
 7. **Alvos de teste de escrita:** arquivos `.img`, discos virtuais VHD/VHDX e
-   pendrives. Nunca o `C:`.
+   pendrives. Nunca o `C:`. Até 10/11/2026 toda escrita verificada foi em
+   `.img`; `scripts/teste-alvo-fisico.ps1` exercita VHD e pendrive, mas ainda
+   não foi executado.
+8. **Interpretação de bytes hostis.** Toda estrutura lida de um alvo é tratada
+   como possivelmente forjada: tamanhos e posições são conferidos antes de
+   alocar ou somar (revisão de segurança, commit `b2ba751`, com um caso por
+   defeito em `tests/teste_seguranca.cpp` e um fuzzer em `tests/teste_fuzz.cpp`).
+   É a regra 4 da seção 3 aplicada a quem quer derrubar o programa.
 
 ---
 
@@ -274,7 +311,7 @@ implementação, está em:
   arquivos I a III, sistemas embarcados
 
 Desses cerca de 190 tópicos saiu a **base didática do programa**:
-**107 tópicos em 17 unidades**, 99 dos slides e 8 de extensão declarada, em
+**115 tópicos em 17 unidades**, 105 dos slides e 10 de extensão declarada, em
 `src/didatico/` (`topicos_fundamentos.cpp`, `topicos_processos.cpp`,
 `topicos_memoria.cpp`, `topicos_arquivos.cpp`). Cada tópico registra o texto
 do conceito, a estrutura real de disco ou do programa que o materializa e o
@@ -289,7 +326,7 @@ disco-cli didatico <id>            a ficha completa de um tópico
 
 Os tópicos que ficaram de fora não têm contrapartida observável num programa
 em modo usuário que lê setores. São eles: hardware e histórico (UCP,
-barramento, pipelining, fases e tipos de sistema), interrupções e DMA, troca
+barramento, pipelining, fases e tipos de sistema), DMA e E/S assíncrona, troca
 de mensagens, jantar dos filósofos, escalonamento de tempo real e de
 multiprocessadores, overlay e partições estáticas/dinâmicas de memória,
 senhas e ACL do NTFS, HPFS, RTOS e Linux embarcado.
@@ -304,11 +341,12 @@ Resumo de onde cada unidade aparece **em código executável**:
 | 2 | Boot, MBR | Os 440 bytes de código de inicialização, isolados em `TabelaDeParticoes::codigoDeInicializacao` e exibidos (não desmontados) |
 | 3 | Endereço lógico × físico, relocação | `lbaDoCluster()`: `LBA = base + (cluster − primeiro) × setores_por_cluster` |
 | 4, 5 | Concorrência, ocupação 30% × 90% | `GerenciadorDeTarefas` em modo monotarefa × multitarefa, com ocupação medida |
-| 5 | Buffering | Leitura em blocos de vários setores e o cache de setores como buffer. Interrupção, DMA e E/S assíncrona (`OVERLAPPED`) **não** estão no programa: a leitura do disco físico é síncrona (`ReadFile` sem `OVERLAPPED`) |
+| 5 | Buffering | Leitura em blocos de vários setores e o cache de setores como buffer. DMA e E/S assíncrona (`OVERLAPPED`) **não** estão no programa: a leitura do disco físico é síncrona (`ReadFile` sem `OVERLAPPED`) |
+| 5 | Interrupção × exceção, vetor de interrupção, máscara, prioridade, os cinco passos | `DespachanteDeEventos` (vetor de 10 entradas, pendentes, máscara, `SecaoSemInterrupcoes`), `escreverComInterrupcoes` (Ctrl-C adiado, Ctrl-Break desfaz a escrita) e as sondas; comando `eventos`. É uma analogia em modo usuário: não toca a IDT, a fronteira de instrução é explícita e o Ctrl-C real do Windows não foi verificado |
 | 7, 8 | PCB, estados, transições, árvore de processos | `DescritorDeTarefa` e o registro de `dispatch`/`timerunout`/`wakeup` |
 | 8, 9 | Exclusão mútua, produtor/consumidor, semáforos | `Semaforo`, `FilaLimitada`, `TravaDeGiro` (test-and-set, para comparação) |
 | 9 | Deadlock, Coffman, banqueiro, redução de grafo | `GerenciadorDeTravas`, `Banqueiro` |
-| 10 | FIFO, SJF, circular, prioridades, múltiplas filas (com e sem realimentação) | `EscalonadorDeIO`, com turnaround e espera medidos; `compararPoliticas()` e o comando `bench --escalonador=todas` |
+| 10 | FIFO, SJF/SRTF, circular, prioridades, múltiplas filas (com e sem realimentação), preemptivo × não preemptivo, starvation e envelhecimento | `EscalonadorDeCpu`: processos com rajadas de CPU e E/S, Gantt, turnaround, espera e resposta; comando `cpu` (`--comparar`, cargas `exemplo`, `cpu-io`, `starvation`). As mesmas políticas sobre requisições de disco no `EscalonadorDeIO` (`bench --escalonador=todas`) |
 | 10 (ext.) | Escalonamento de disco: SSTF, SCAN, C-SCAN | O mesmo escalonador, sobre a posição do cabeçote |
 | 11, 15 | Áreas livres, first/best/worst-fit, fragmentação externa | `EspacoLivre::segmentosLivres`, lacunas da tabela de partições |
 | 12 | Memória virtual, ETP, falta de página, dirty bit | `MolduraDeCache` com bits de validade, modificação e referência |
@@ -320,8 +358,8 @@ Resumo de onde cada unidade aparece **em código executável**:
 | 16 | Cluster, slack space, FAT12/16/32, FAT1/FAT2, VFAT | `EntradaDeDiretorio::slack()`; contagem de clusters; nomes longos |
 | 16 | NTFS: MFT, journaling | `VolumeNTFS`; `metadados()` mostrando `$MFT`, `$Bitmap`, `$LogFile`; o `RegistroDeDesfazer` como journal do próprio programa (`editar`, `desfazer`, `registro`) |
 | 16 | NTFS: compressão, esparsos | Atributos comprimidos (LZNT1) reconhecidos e com leitura recusada; esparsos lidos com os buracos como zeros. A descompressão não está implementada. Permissões (ACL) não estão na base |
-| 17 | Firmware, UEFI, alinhamento em flash | `Particao::alinhadaEm()` e o relatório de alinhamento de `particoes`. A partição EFI do próprio PC exige administrador e ainda não foi lida |
-| 17 | Cartão SD de Raspberry Pi | **Não implementado**: exigiria um leitor de ext4, que não existe no projeto |
+| 17 | Firmware, UEFI, alinhamento em flash | `Particao::alinhadaEm()` e `particoes --detalhe`, que informa o alinhamento a 1 MiB e o maior alinhamento da partição. A partição EFI do próprio PC exige administrador e ainda não foi lida |
+| 17 | Cartão SD de Raspberry Pi | `imagem-rpi` gera o layout do pi-gen (MBR, `bootfs` FAT32 no LBA 16384 com alinhamento de 8 MiB, `rootfs` ext4, PARTUUID coerente com o `cmdline.txt`); `superbloco` decodifica o superbloco ext4. Do ext4 só se lê o superbloco, os binários de firmware são stubs, a imagem não monta no Linux, e nenhum cartão físico foi lido |
 
 ---
 
