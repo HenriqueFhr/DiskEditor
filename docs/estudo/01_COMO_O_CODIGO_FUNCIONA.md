@@ -393,7 +393,8 @@ disco-cli editar t.img 3000 0 DEADBEEF --escrita --sim
 2. protege as faixas do particionamento (MBR, cabeçalhos e vetores da GPT) e,
    com `--particao`, as estruturas vitais do sistema de arquivos;
 3. carrega o registro existente (`<alvo>.desfazer.txt`, ou
-   `%LOCALAPPDATA%\DiskEditor\PhysicalDriveN.desfazer.txt` para disco físico);
+   `%ProgramData%\DiskEditor\PhysicalDriveN.desfazer.txt` para disco físico, numa
+   pasta que só administradores gravam e que é conferida antes de ler);
 4. calcula os setores afetados, lê o "antes", monta o "depois" e grava pelo
    `topo` da pilha.
 
@@ -439,9 +440,9 @@ seu `desenhar(Sessao&)` chamado.
   `GerenciadorDeTarefas`; o painel desenha o resultado quando ele chega. É essa
   regra que torna a concorrência necessária.
 
-Os 13 painéis: navegação, partições, hexadecimal, mapa de clusters, clusters
+Os 14 painéis: navegação, partições, hexadecimal, mapa de clusters, clusters
 de um arquivo, dispositivo, cache, escalonador de E/S, escalonador de CPU,
-tarefas, travas, desfazer e ajuda.
+tarefas, travas, desfazer, vetor de eventos e ajuda.
 
 ---
 

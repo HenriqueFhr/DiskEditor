@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -104,20 +105,22 @@ private:
         ImGui::Text("%zu anotacao(oes) no registro, %zu ainda nao desfeita(s)",
                     anotacoes.size(), pendentes);
 
+        // Os dois botoes de desfazer NAO restauram direto: preparam um pedido,
+        // que abre a confirmacao com o antes e depois. O conteudo que o
+        // desfazer grava vem do arquivo do registro, e um arquivo pode ter sido
+        // editado fora do programa; quem confirma ve exatamente o que volta ao
+        // disco, e se aquilo cai numa estrutura vital.
         const bool semPendentes = (pendentes == 0);
         if (semPendentes) ImGui::BeginDisabled();
         if (ImGui::Button("desfazer a ultima")) {
-            comRegistro(sessao, [this](RegistroDeDesfazer& r) {
-                const auto desfeita = r.desfazerUltima();
-                if (desfeita) {
-                    relatar("desfeita a anotacao " + std::to_string(desfeita->id) +
-                                " (LBA " + std::to_string(desfeita->primeiroSetor) +
-                                ")",
-                            false);
-                } else {
-                    relatar("nada a desfazer", true);
+            std::uint64_t ultima = 0;
+            for (auto it = anotacoes.rbegin(); it != anotacoes.rend(); ++it) {
+                if (!it->desfeita) {
+                    ultima = it->id;
+                    break;
                 }
-            });
+            }
+            prepararPedido(sessao, ultima);
         }
         if (semPendentes) ImGui::EndDisabled();
 
@@ -126,16 +129,7 @@ private:
         ImGui::InputInt("id", &idDigitado_);
         ImGui::SameLine();
         if (ImGui::Button("desfazer pelo id")) {
-            const auto id = static_cast<std::uint64_t>(std::max(0, idDigitado_));
-            comRegistro(sessao, [this, id](RegistroDeDesfazer& r) {
-                // Uma chamada so: `desfazer` tem efeito, e chama-la duas vezes
-                // para formar a mensagem desfaria duas anotacoes.
-                const bool feito = r.desfazer(id);
-                relatar(feito ? "anotacao " + std::to_string(id) + " desfeita"
-                              : "anotacao " + std::to_string(id) +
-                                    " nao encontrada ou ja desfeita",
-                        !feito);
-            });
+            prepararPedido(sessao, static_cast<std::uint64_t>(std::max(0, idDigitado_)));
         }
         ImGui::SameLine();
         if (ImGui::Button("verificar a selecionada")) {
@@ -180,6 +174,143 @@ private:
             ImGui::TextColored(ultimaMensagemEhErro_ ? kCorErro : kCorOk, "%s",
                                ultimaMensagem_.c_str());
         }
+
+        if (pedido_) desenharConfirmacao(sessao);
+    }
+
+    // -----------------------------------------------------------------------
+    /// O que o desfazer vai gravar, lido ANTES de perguntar: o conteudo atual
+    /// do disco, o conteudo que volta do registro e a faixa vital tocada.
+    struct PedidoDeDesfazer {
+        std::uint64_t id{0};
+        Lba primeiroSetor{0};
+        std::size_t quantidadeDeSetores{0};
+        std::vector<std::byte> noDisco;
+        std::vector<std::byte> restaurado;
+        bool discoConfere{false};
+        std::string faixaVital;
+    };
+    std::optional<PedidoDeDesfazer> pedido_;
+
+    void prepararPedido(Sessao& sessao, std::uint64_t id) {
+        comRegistro(sessao, [this, id](RegistroDeDesfazer& r) {
+            const auto anotacoes = r.anotacoes();
+            const auto it = std::find_if(anotacoes.begin(), anotacoes.end(),
+                                         [id](const AnotacaoDeEscrita& a) {
+                                             return a.id == id && !a.desfeita;
+                                         });
+            if (id == 0 || it == anotacoes.end()) {
+                relatar("anotacao " + std::to_string(id) + " nao encontrada ou ja desfeita",
+                        true);
+                return;
+            }
+            PedidoDeDesfazer p;
+            p.id = id;
+            p.primeiroSetor = it->primeiroSetor;
+            p.quantidadeDeSetores = it->quantidadeDeSetores;
+            p.noDisco = r.ler(it->primeiroSetor, it->quantidadeDeSetores,
+                              Prioridade::Interativa);
+            p.restaurado = it->antes;
+            p.discoConfere = (p.noDisco == it->depois);
+            if (const auto faixa =
+                    r.protecaoQueImpede(it->primeiroSetor, it->quantidadeDeSetores)) {
+                p.faixaVital = faixa->motivo.empty() ? "estrutura vital" : faixa->motivo;
+            }
+            pedido_ = std::move(p);
+        });
+    }
+
+    void desenharConfirmacao(Sessao& sessao) {
+        ImGui::OpenPopup("confirmar desfazer");
+        if (!ImGui::BeginPopupModal("confirmar desfazer", nullptr,
+                                    ImGuiWindowFlags_AlwaysAutoResize)) {
+            return;
+        }
+        const PedidoDeDesfazer& p = *pedido_;
+
+        ImGui::Text("anotacao %llu  |  LBA %llu  |  %zu setor(es)",
+                    static_cast<unsigned long long>(p.id),
+                    static_cast<unsigned long long>(p.primeiroSetor), p.quantidadeDeSetores);
+        ImGui::TextWrapped(
+            "O desfazer regrava os setores com o conteudo guardado no arquivo do "
+            "registro. Confira abaixo o que esta no disco agora e o que vai voltar.");
+
+        if (!p.faixaVital.empty()) {
+            ImGui::TextColored(kCorAviso,
+                               "ATENCAO: esta restauracao grava numa faixa protegida (%s).",
+                               p.faixaVital.c_str());
+            ImGui::TextWrapped(
+                "O desfazer passa por baixo da protecao de proposito - e o rollback "
+                "do journal. Se o registro foi editado fora do programa, e aqui que a "
+                "estrutura vital seria sobrescrita.");
+        }
+
+        // Linhas de 16 bytes em que o disco atual e o conteudo restaurado
+        // diferem, com o mesmo teto do detalhe.
+        std::vector<std::size_t> linhas;
+        const std::size_t n = std::min(p.noDisco.size(), p.restaurado.size());
+        for (std::size_t i = 0; i < n && linhas.size() < kLinhasMaximas; ++i) {
+            if (p.noDisco[i] == p.restaurado[i]) continue;
+            const std::size_t linha = i / kBytesPorLinha;
+            if (linhas.empty() || linhas.back() != linha) linhas.push_back(linha);
+        }
+        if (linhas.empty()) {
+            ImGui::TextDisabled("nenhum byte muda: o disco ja tem o conteudo anterior");
+        } else if (ImGui::BeginTable("restauracao", 3, kFlagsDeTabela)) {
+            ImGui::TableSetupColumn("offset");
+            ImGui::TableSetupColumn("no disco agora");
+            ImGui::TableSetupColumn("volta do registro");
+            ImGui::TableHeadersRow();
+            for (const std::size_t linha : linhas) {
+                const std::size_t inicio = linha * kBytesPorLinha;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::Text("%08zX", inicio);
+                ImGui::TableNextColumn();
+                desenharLinha(p.noDisco, p.restaurado, inicio);
+                ImGui::TableNextColumn();
+                desenharLinha(p.restaurado, p.noDisco, inicio);
+            }
+            ImGui::EndTable();
+        }
+
+        if (!p.discoConfere) {
+            ImGui::TextColored(kCorErro,
+                               "O disco nao contem mais o que esta escrita deixou: o "
+                               "desfazer sera recusado.");
+            ImGui::TextWrapped(
+                "Alguem gravou por cima depois, ou o registro e de outro disco. "
+                "Restaurar agora destruiria dados que o registro nao conhece. (Pela "
+                "linha de comando, --forcar insiste.)");
+        }
+
+        ImGui::Separator();
+        // Copias: `p` deixa de existir quando o pedido e descartado abaixo.
+        const bool confere = p.discoConfere;
+        const std::uint64_t id = p.id;
+        if (!confere) ImGui::BeginDisabled();
+        if (ImGui::Button("restaurar", ImVec2(120, 0))) {
+            comRegistro(sessao, [this, id](RegistroDeDesfazer& r) {
+                // Uma chamada so: `desfazer` tem efeito, e chama-la duas vezes
+                // para formar a mensagem desfaria duas anotacoes. Ele mesmo
+                // confere de novo o disco antes de restaurar.
+                const bool feito = r.desfazer(id);
+                relatar(feito ? "anotacao " + std::to_string(id) + " desfeita"
+                              : "anotacao " + std::to_string(id) +
+                                    " nao encontrada ou ja desfeita",
+                        !feito);
+            });
+            pedido_.reset();
+            ImGui::CloseCurrentPopup();
+        }
+        if (!confere) ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (pedido_ && ImGui::Button("cancelar", ImVec2(120, 0))) {
+            relatar("desfazer cancelado: nada foi gravado", false);
+            pedido_.reset();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
 
     void relatar(std::string mensagem, bool erro) {

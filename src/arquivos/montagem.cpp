@@ -40,6 +40,10 @@ SistemaDeArquivosPtr montar(DispositivoPtr volume) {
     if (auto sistema = montarComo(volume, tipo)) {
         return sistema;
     }
+    // Volume cifrado: tentar FAT ou NTFS sobre ele so poderia dar errado - no
+    // BitLocker To Go, "dar certo" montando o volume de descoberta, que nao e
+    // o conteudo do pendrive.
+    if (tipo == PalpiteDeSistemaDeArquivos::BitLocker) return nullptr;
 
     // O palpite pode falhar num setor de boot corrompido. Antes de desistir,
     // tenta cada implementacao: cada montador confere as proprias assinaturas

@@ -15,6 +15,7 @@
 // aleatoria do programa - o tipo de defeito que custa um dia para encontrar.
 // ---------------------------------------------------------------------------
 #include "disco/ui/painel.hpp"
+#include "disco/nucleo/diario.hpp"
 
 #include <filesystem>
 #include <mutex>
@@ -134,9 +135,22 @@ void Sessao::abrirDiscoFisico(const std::string& caminho, bool permitirEscrita) 
     // fechar a janela.
     RegistroDeDesfazer::Config configDeDesfazer;
     configDeDesfazer.arquivoDoRegistro = caminhoPadraoDoRegistro(caminho);
+    // Pasta e arquivo do registro conferidos antes de ler e de gravar: e um
+    // processo elevado que aplica este registro ao disco.
+    configDeDesfazer.exigirArquivoProtegido = true;
     auto pilha = montarPilha(std::move(meio), {}, {}, configDeDesfazer);
-    if (pilha.desfazer != nullptr && std::filesystem::exists(configDeDesfazer.arquivoDoRegistro)) {
-        pilha.desfazer->carregarRegistro();
+    // Um registro recusado (pasta ou arquivo sem protecao) NAO impede abrir o
+    // disco para leitura: so deixa o desfazer sem historico, e o motivo e
+    // mostrado. A proxima gravacao tambem sera recusada, pelo mesmo motivo.
+    std::string recusaDoRegistro;
+    std::error_code erroDeExistencia;
+    if (pilha.desfazer != nullptr &&
+        std::filesystem::exists(configDeDesfazer.arquivoDoRegistro, erroDeExistencia)) {
+        try {
+            pilha.desfazer->carregarRegistro();
+        } catch (const EscritaNegada& e) {
+            recusaDoRegistro = e.what();
+        }
     }
     auto tabela = lerTabelaDeParticoes(*pilha.topo);
     protegerEstruturasDeParticionamento(pilha.desfazer, tabela,
@@ -152,7 +166,11 @@ void Sessao::abrirDiscoFisico(const std::string& caminho, bool permitirEscrita) 
     d->foco = 0;
     d->selecionada.reset();
 
+    if (!recusaDoRegistro.empty()) d->erro = recusaDoRegistro;
     if (escrita != permitirEscrita) {
+        diario::aviso("recusa", "'" + caminho +
+                                    "' e o disco do sistema: aberto em somente leitura "
+                                    "mesmo com a escrita pedida");
         d->erro =
             "escrita recusada: este e o disco do sistema, aberto em somente leitura";
     }
@@ -211,6 +229,11 @@ void Sessao::montarParticao(int n) {
     // A montagem le o disco e pode demorar: feita FORA da trava, para nao
     // bloquear o desenho da interface enquanto acontece.
     auto sistema = montar(recorte);
+    if (!sistema && palpitarSistemaDeArquivos(*recorte, 0) ==
+                        PalpiteDeSistemaDeArquivos::BitLocker) {
+        throw ErroDeEstrutura("esta particao nao pode ser montada: " +
+                              explicacaoDoBitLocker());
+    }
     if (!sistema) {
         throw ErroDeEstrutura(
             "nenhum sistema de arquivos reconhecido nesta particao - o setor de "
@@ -288,6 +311,9 @@ std::string Sessao::consumirErro() {
 }
 
 void Sessao::relatarErro(std::string mensagem) {
+    // Todo erro que a interface mostra passa por aqui; o diario guarda o que a
+    // barra de estado so mostra ate o proximo.
+    diario::erro("gui", mensagem);
     std::lock_guard<std::mutex> trava(d->mutex);
     d->erro = std::move(mensagem);
 }

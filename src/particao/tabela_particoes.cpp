@@ -17,6 +17,7 @@
 //    do setor de boot e.
 // ---------------------------------------------------------------------------
 #include "disco/particao/tabela_particoes.hpp"
+#include "disco/nucleo/diario.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -119,7 +120,31 @@ PalpiteDeSistemaDeArquivos analisaBpbDaFat(std::span<const std::byte> buf) {
     return PalpiteDeSistemaDeArquivos::Fat32;
 }
 
+/// GUID que identifica um volume BitLocker, 4967D63B-2E29-4AD8-8399-
+/// F6A339E3D001, como fica gravado em disco (os tres primeiros campos em
+/// little-endian).
+constexpr unsigned char kGuidDoBitLocker[16] = {0x3B, 0xD6, 0x67, 0x49, 0x29, 0x2E,
+                                                0xD8, 0x4A, 0x83, 0x99, 0xF6, 0xA3,
+                                                0x39, 0xE3, 0xD0, 0x01};
+
+bool temGuidDoBitLocker(std::span<const std::byte> buf, std::size_t offset) {
+    if (buf.size() < offset + sizeof kGuidDoBitLocker) return false;
+    return std::memcmp(buf.data() + offset, kGuidDoBitLocker, sizeof kGuidDoBitLocker) == 0;
+}
+
 PalpiteDeSistemaDeArquivos analisaSetorDeBoot(std::span<const std::byte> buf) {
+    // BitLocker PRIMEIRO. Um volume cifrado troca o OEM do setor de boot por
+    // "-FVE-FS-" (Full Volume Encryption). O BitLocker To Go, para pendrives,
+    // mantem um setor de boot de FAT ("MSWIN4.1") com um BPB plausivel - o de
+    // um pequeno volume de descoberta - e se identifica pelo GUID do
+    // BitLocker no deslocamento 424; o do Windows 7 o traz tambem em 160.
+    // Testado depois da FAT, o To Go seria montado como FAT e mostraria o
+    // volume de descoberta como se fosse o conteudo do pendrive.
+    if (comparaTexto(buf, 3, "-FVE-FS-") || temGuidDoBitLocker(buf, 160) ||
+        temGuidDoBitLocker(buf, 424)) {
+        return PalpiteDeSistemaDeArquivos::BitLocker;
+    }
+
     // NTFS e exFAT se anunciam no campo OEM, no deslocamento 3. Vem antes da
     // FAT na ordem de teste porque ambos tem um BPB plausivel logo depois.
     if (comparaTexto(buf, 3, "NTFS    ")) return PalpiteDeSistemaDeArquivos::Ntfs;
@@ -285,7 +310,7 @@ PalpiteDeSistemaDeArquivos palpitarSistemaDeArquivos(Dispositivo& dispositivo,
 // ---------------------------------------------------------------------------
 // A porta de entrada da camada 2
 // ---------------------------------------------------------------------------
-TabelaDeParticoes lerTabelaDeParticoes(Dispositivo& dispositivo) {
+static TabelaDeParticoes lerTabelaSemDiario(Dispositivo& dispositivo) {
     TabelaDeParticoes mbr = lerMbr(dispositivo);
     const bool mbrTemParticoesReais = temParticoesReaisDeMbr(mbr);
 
@@ -349,6 +374,19 @@ TabelaDeParticoes lerTabelaDeParticoes(Dispositivo& dispositivo) {
     }
 
     return r;
+}
+
+TabelaDeParticoes lerTabelaDeParticoes(Dispositivo& dispositivo) {
+    TabelaDeParticoes tabela = lerTabelaSemDiario(dispositivo);
+    // So os ERROS vao para o diario: CRC que nao confere, cadeia de EBR
+    // circular, entradas que se sobrepoem. Avisos e informacoes ficam na tela;
+    // no diario, so o que alguem precisaria achar depois.
+    for (const auto& a : tabela.achados) {
+        if (a.gravidade != AchadoDaTabela::Gravidade::Erro) continue;
+        diario::aviso("estrutura", dispositivo.info().descricao + ", LBA " +
+                                       std::to_string(a.setorEnvolvido) + ": " + a.mensagem);
+    }
+    return tabela;
 }
 
 std::vector<FaixaProtegida> faixasDoParticionamento(const TabelaDeParticoes& tabela,

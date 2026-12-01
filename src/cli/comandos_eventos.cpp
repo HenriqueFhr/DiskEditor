@@ -26,6 +26,7 @@
 
 #include "disco/arquivos/sondas_de_eventos.hpp"
 #include "disco/cli/comando.hpp"
+#include "disco/nucleo/diario.hpp"
 #include "disco/dispositivo/dispositivo_observado.hpp"
 #include "disco/nucleo/vetor_de_eventos.hpp"
 #include "disco/particao/tabela_particoes.hpp"
@@ -90,6 +91,15 @@ void imprimirRegistro(const DespachanteDeEventos& d, bool resumido) {
             std::printf("  LBA %llu", static_cast<unsigned long long>(*r.evento.setor));
         }
         std::printf("\n");
+        // O registro de eventos tambem vai para o diario: impresso, ele some
+        // quando o console fecha.
+        diario::info("eventos",
+                     "#" + std::to_string(r.sequencia) + " " + nomeDoTipo(r.evento.tipo) +
+                         " [" + nomeDoDesfecho(r.desfecho) + "]" +
+                         (r.evento.setor ? " LBA " + std::to_string(*r.evento.setor) : "") +
+                         (r.evento.origem.empty() && r.evento.detalhe.empty()
+                              ? ""
+                              : " - " + r.evento.origem + ": " + r.evento.detalhe));
         if (!r.evento.origem.empty() || !r.evento.detalhe.empty()) {
             std::printf("%s      %s: %s\n", recuo.c_str(), r.evento.origem.c_str(),
                         r.evento.detalhe.c_str());

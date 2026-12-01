@@ -30,12 +30,21 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <string>
 #include <vector>
 
+#include "disco/nucleo/diario.hpp"
 #include "disco/ui/painel.hpp"
+
+// Sem expansao de curingas no argv pelo runtime do MinGW: o alvo passado na
+// linha de comando (diskeditor.exe \\?\PhysicalDrive2) chega como foi
+// digitado. Ver src/cli/main.cpp.
+extern "C" {
+int _dowildcard = 0;
+}
 
 // Declarado em imgui_impl_win32.cpp.
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -461,7 +470,7 @@ int executarAplicativo(int argc, char** argv) {
     if (argc > 1) {
         const std::string alvo = argv[1];
         try {
-            if (alvo.rfind("\\\\.\\", 0) == 0) {
+            if (alvoEhDispositivo(alvo)) {   // a mesma regra da CLI
                 sessao.abrirDiscoFisico(alvo, false);
             } else {
                 sessao.abrirImagem(alvo, false);
@@ -537,9 +546,19 @@ int executarAplicativo(int argc, char** argv) {
 }  // namespace disco::ui
 
 int main(int argc, char** argv) {
+    // O mesmo diario da CLI, com a porta "gui"; DISKEDITOR_DIARIO=0 desliga.
+    const char* escolha = std::getenv("DISKEDITOR_DIARIO");
+    const std::string valor = escolha != nullptr ? escolha : "";
+    if (valor != "0") {
+        disco::diario::iniciar(valor.empty() ? disco::diario::caminhoPadrao() : valor, "gui");
+    }
+    disco::diario::info("sessao", "interface grafica iniciada");
     try {
-        return disco::ui::executarAplicativo(argc, argv);
+        const int codigo = disco::ui::executarAplicativo(argc, argv);
+        disco::diario::info("sessao", "interface grafica encerrada");
+        return codigo;
     } catch (const std::exception& e) {
+        disco::diario::erro("sessao", std::string("erro fatal: ") + e.what());
         std::fprintf(stderr, "erro fatal: %s\n", e.what());
         ::MessageBoxA(nullptr, e.what(), "DiskEditor - erro fatal", MB_ICONERROR | MB_OK);
         return 2;

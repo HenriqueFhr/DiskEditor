@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "disco/dispositivo/dispositivo.hpp"
+#include "disco/nucleo/diario.hpp"
 
 namespace disco {
 namespace {
@@ -374,26 +375,40 @@ DispositivoPtr abrirDiscoFisico(const std::string& caminho, bool permitirEscrita
         // Sem saber QUAL e o disco do sistema (volume do sistema em espacos de
         // armazenamento ou disco dinamico, ambiente de recuperacao), qualquer
         // disco pode ser ele: a escrita e recusada em todos.
+        const auto recusar = [&caminho](const std::string& motivo) {
+            diario::aviso("recusa", "escrita em '" + caminho + "' recusada: " + motivo);
+            throw EscritaNegada(motivo);
+        };
         if (sistema < 0) {
-            throw EscritaNegada("nao foi possivel identificar o disco do sistema neste "
-                                "computador; sem saber qual e, a escrita direta em disco "
-                                "fisico e recusada. Use um arquivo de imagem.");
+            recusar("nao foi possivel identificar o disco do sistema neste "
+                    "computador; sem saber qual e, a escrita direta em disco "
+                    "fisico e recusada. Use um arquivo de imagem.");
         }
         const int alvo = numeroDoDiscoDe(caminho);
         if (sistema >= 0 && alvo == sistema) {
-            throw EscritaNegada("'" + caminho + "' pertence ao disco do sistema (disco " +
-                                std::to_string(sistema) +
-                                "): a escrita nele nao e permitida por este programa. "
-                                "Use um arquivo de imagem, um VHD ou um pendrive de teste.");
+            recusar("'" + caminho + "' pertence ao disco do sistema (disco " +
+                    std::to_string(sistema) +
+                    "): a escrita nele nao e permitida por este programa. "
+                    "Use um arquivo de imagem, um VHD ou um pendrive de teste.");
         }
         // -2: o caminho nem abre; o construtor abaixo relata o erro real.
         if (sistema >= 0 && alvo == -1) {
-            throw EscritaNegada("nao foi possivel confirmar a que disco fisico '" +
-                                caminho + "' pertence; sem saber se e o disco do "
-                                "sistema, a escrita e recusada");
+            recusar("nao foi possivel confirmar a que disco fisico '" + caminho +
+                    "' pertence; sem saber se e o disco do sistema, a escrita e recusada");
         }
     }
-    return std::make_shared<DiscoFisicoWindows>(caminho, permitirEscrita);
+    try {
+        auto disco = std::make_shared<DiscoFisicoWindows>(caminho, permitirEscrita);
+        diario::info("abrir", "disco fisico '" + caminho + "' aberto para " +
+                                  (permitirEscrita ? "LEITURA E ESCRITA" : "leitura") +
+                                  ", " + std::to_string(disco->totalDeSetores()) + " setores");
+        return disco;
+    } catch (const std::exception& e) {
+        // O caso mais comum e o acesso negado sem administrador: a instrucao
+        // privilegiada recusada pelo sistema.
+        diario::aviso("abrir", "disco fisico '" + caminho + "' nao abriu: " + e.what());
+        throw;
+    }
 }
 
 std::vector<DiscoDoSistema> listarDiscosDoSistema() {

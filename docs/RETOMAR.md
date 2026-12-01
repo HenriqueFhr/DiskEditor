@@ -35,9 +35,12 @@ Conferido no `master`, commit `317f99a`, compilado numa *worktree* separada
 
 ## 2. O que está pronto e verificado
 
-**360 casos de teste em 17 executáveis, todos passando** (`ctest`
-sequencial, 10/11), **zero avisos de compilação**, 27 comandos na CLI, 13
-painéis na GUI e 115 tópicos no modo didático (105 dos slides, 10 de extensão).
+**422 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
+painéis na GUI e 117 tópicos no modo didático (106 dos slides, 11 de extensão).
+Os 62 casos, os comandos `hash`, `buscar` e `gravar`, o painel do vetor de
+eventos e os dois tópicos de 01/12 vieram das pendências P1 a P3
+(`docs/PENDENCIAS.md`), do acabamento e das funcionalidades (histórico,
+abaixo); **ainda não commitados** quando esta linha foi escrita.
 
 | Camada | Módulo | Casos |
 |---|---|---|
@@ -49,7 +52,12 @@ painéis na GUI e 115 tópicos no modo didático (105 dos slides, 10 de extensã
 | 0, 1, 3 | vetor de eventos: exceção × interrupção, máscara, prioridade, escrita interrompível, sondas | 40 |
 | 1 | cache: 6 políticas de substituição, ETP, métricas | 14 |
 | 1 | escalonador de E/S: 9 políticas, turnaround, deslocamento do cabeçote | 12 |
+| 0 | SHA-256 (vetores do NIST) e detecção de BitLocker | 11 |
+| 0, 1 | diário de operações (log da aplicação) | 6 |
 | 1 | registro de desfazer (write-ahead) e faixas protegidas | 35 |
+| 1 | pasta protegida do registro de disco físico (ACL) e a regra única de "dispositivo" | 13 |
+| 1 | busca de bytes: fronteira entre blocos, sobrepostas, UTF-16, faixa | 12 |
+| 4 | `teste_cli`: o executável `disco-cli` de fora (códigos de saída, SHA-256, diário, `buscar`, `gravar`) | 20 |
 | 2 | MBR com cadeia estendida | 15 |
 | 2 | GPT: dois CRC32, cópia de segurança, faixas protegidas | 23 |
 | 3 | FAT32 completo + fábrica de imagem byte a byte | 27 |
@@ -111,6 +119,32 @@ painéis na GUI e 115 tópicos no modo didático (105 dos slides, 10 de extensã
   05, 10 e 17 (`aa87294`); `particoes --detalhe` passou a mostrar o maior
   alinhamento (`317f99a`); o rascunho do relatório final está em
   `docs/RELATORIO_FINAL.md`.
+- **17/11**: `docs/PENDENCIAS.md` criado depois da apresentação inicial (a
+  pergunta sobre editar à mão o registro de desfazer).
+- **01/12**: pendências de desenvolvimento P1 a P3 resolvidas (detalhes,
+  testes e o que não foi conferido em `docs/PENDENCIAS.md`): confirmação no
+  desfazer (CLI e GUI) e registro de disco físico em pasta só de
+  administrador; detecção de BitLocker, SHA-256 e comando `hash`; diário de
+  operações em `%LOCALAPPDATA%\DiskEditor\diskeditor.log`. O script de teste
+  em alvo físico foi atualizado para o novo caminho do registro, o `--sim`
+  do desfazer e a conferência cruzada do SHA-256.
+- **01/12, acabamento**: uma regra só para "isto é dispositivo"
+  (`alvoEhDispositivo`, em `dispositivo.hpp`), usada pela CLI, pela GUI, pelo
+  caminho do registro e pelo `abrirImagem`, que agora **recusa** dispositivo.
+  Antes, `\\?\PhysicalDriveN` caía no ramo da imagem na CLI, por fora da
+  recusa do disco do sistema, e `\\servidor\pasta\x.img` era tratado como
+  dispositivo pelo registro. O `teste_cli` (novo: roda o `disco-cli` de fora)
+  achou mais um defeito: o runtime do MinGW **expandia curingas no argv**
+  (`\\?\C:\x.img` virava `\\x.img`, e `*` virava a lista da pasta atual);
+  desligado com `_dowildcard = 0` na CLI e na GUI. Tópicos didáticos
+  `lista-de-controle-de-acesso` e `criptografia-de-volume-e-de-arquivo`.
+- **01/12, funcionalidades**: `buscar` (bytes ou texto, ASCII ou UTF-16LE,
+  com o dono de cada setor achado: arquivo, livre ou estrutura, e o slack),
+  `gravar` (num arquivo pelo caminho, no lugar, com confirmação e o mesmo
+  journal do `editar`) e o painel "Vetor de eventos" na GUI. A GUI e o modal
+  "confirmar desfazer" foram **conferidos na tela** numa `.img`: a GUI é
+  `asInvoker` e não pede elevação (as notas de antes dizendo que pedia
+  estavam erradas).
 
 ## 4. O que falta
 
@@ -126,7 +160,12 @@ painéis na GUI e 115 tópicos no modo didático (105 dos slides, 10 de extensã
 3. **Revisar `docs/RELATORIO_FINAL.md` antes da entrega**: conferir as
    contagens contra a versão final, trocar o PENDENTE do alvo físico pelo
    resultado do passo 1 e reler as ressalvas.
-4. Ensaiar o roteiro de 20 min, que foi reorganizado em 10/11 para incluir
+4. **`docs/PENDENCIAS.md`**: P1 a P3 resolvidas em 01/12; abertas a **P4**
+   (teste com VHD e pendrive, itens 1 e 2 acima) e o resto da P2 (integridade e
+   sigilo do registro, decidido não fazer agora, com o motivo).
+   O PDF de estudo (`docs/DiskEditor_Estudo_Interno.pdf`) **não** foi
+   regerado com estas mudanças.
+5. Ensaiar o roteiro de 20 min, que foi reorganizado em 10/11 para incluir
    interrupção, escalonamento de CPU e o cartão do Pi
    (`docs/ROTEIRO_APRESENTACAO.md`).
 

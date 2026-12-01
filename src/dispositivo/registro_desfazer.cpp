@@ -40,6 +40,8 @@
 // por espaco para que um `diff` entre dois registros seja legivel a olho.
 // ---------------------------------------------------------------------------
 #include "disco/dispositivo/registro_desfazer.hpp"
+#include "disco/dispositivo/pasta_protegida.hpp"
+#include "disco/nucleo/diario.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -183,6 +185,37 @@ struct RegistroDeDesfazer::Impl {
                         anotacoes.end());
     }
 
+    [[nodiscard]] std::vector<std::string> confiaveis() const {
+        return cfg.sidsConfiaveis.empty() ? sidsConfiaveisPadrao() : cfg.sidsConfiaveis;
+    }
+
+    /// Registro de disco fisico: a pasta e o arquivo tem de estar protegidos
+    /// antes de qualquer leitura. Um arquivo que outro processo pode ter
+    /// gravado nao e carregado, porque o desfazer o aplicaria ao disco.
+    void exigirRegistroProtegido(bool arquivoTemDeExistir) const {
+        if (!cfg.exigirArquivoProtegido) return;
+        const std::filesystem::path arquivo(cfg.arquivoDoRegistro);
+        const auto sids = confiaveis();
+        const auto pasta = conferirProtecao(arquivo.parent_path(), sids);
+        if (!pasta.protegida) {
+            diario::aviso("registro", "registro de desfazer recusado: " + pasta.motivo);
+            throw EscritaNegada(
+                "registro de desfazer recusado: " + pasta.motivo +
+                ". O registro de um disco fisico so e usado de uma pasta que apenas "
+                "administradores gravam; apague-a como administrador e ela sera "
+                "recriada protegida na proxima gravacao.");
+        }
+        std::error_code erro;
+        if (!arquivoTemDeExistir && !std::filesystem::exists(arquivo, erro)) return;
+        const auto doArquivo = conferirProtecao(arquivo, sids);
+        if (!doArquivo.protegida) {
+            diario::aviso("registro", "registro de desfazer recusado: " + doArquivo.motivo);
+            throw EscritaNegada("registro de desfazer recusado: " + doArquivo.motivo +
+                                ". Ele pode ter sido gravado fora do programa e nao e "
+                                "usado; apague-o como administrador.");
+        }
+    }
+
     void salvar(bool mesmoVazio = false) const {
         if (cfg.arquivoDoRegistro.empty()) return;
         // Historico vazio nao sobrescreve arquivo nenhum. O registro existe
@@ -198,10 +231,43 @@ struct RegistroDeDesfazer::Impl {
             }
             return;
         }
+
+        // Disco fisico: a pasta e criada protegida (ou conferida, se ja
+        // existe) ANTES de abrir o arquivo. Como isto roda no passo 4 da
+        // escrita, uma pasta insegura impede a gravacao no disco - o mesmo
+        // efeito de um registro que nao pode ser salvo.
+        bool arquivoNovo = false;
+        if (cfg.exigirArquivoProtegido) {
+            const std::filesystem::path arquivo(cfg.arquivoDoRegistro);
+            garantirPastaProtegida(arquivo.parent_path(), confiaveis());
+            std::error_code erro;
+            arquivoNovo = !std::filesystem::exists(arquivo, erro);
+            exigirRegistroProtegido(/*arquivoTemDeExistir=*/false);
+        }
+
         std::ofstream saida(cfg.arquivoDoRegistro, std::ios::binary | std::ios::trunc);
         if (!saida) {
             throw ErroDeDispositivo("nao foi possivel gravar o registro de desfazer em '" +
                                     cfg.arquivoDoRegistro + "'");
+        }
+        if (arquivoNovo) {
+            // O arquivo herdou a DACL da pasta, mas o DONO e quem o criou. O
+            // dono e trocado para a conta confiavel antes de o conteudo ser
+            // escrito; se isso falhar, o arquivo vazio e apagado e a escrita no
+            // disco nao acontece.
+            saida.close();
+            try {
+                protegerArquivo(cfg.arquivoDoRegistro, confiaveis());
+            } catch (...) {
+                std::error_code erro;
+                std::filesystem::remove(cfg.arquivoDoRegistro, erro);
+                throw;
+            }
+            saida.open(cfg.arquivoDoRegistro, std::ios::binary | std::ios::trunc);
+            if (!saida) {
+                throw ErroDeDispositivo("nao foi possivel gravar o registro de desfazer em '" +
+                                        cfg.arquivoDoRegistro + "'");
+            }
         }
         saida << "# DiskEditor - registro de desfazer v1\n";
         saida << "# gerado em " << instanteAtual() << "\n";
@@ -290,6 +356,7 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
                                                       impedimento->quantidadeDeSetores),
                       impedimento->motivo.empty() ? "estrutura vital"
                                                   : impedimento->motivo.c_str());
+        diario::aviso("recusa", std::string(msg) + " (" + d->info.descricao + ")");
         throw EscritaNegada(msg);
     }
 
@@ -312,6 +379,8 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
 
     // 3. confirmacao explicita de quem esta na frente da maquina
     if (confirmador && !confirmador(anotacao)) {
+        diario::info("recusa", "escrita em LBA " + std::to_string(inicio) +
+                                   " cancelada na confirmacao do usuario");
         throw EscritaNegada("escrita cancelada na confirmacao do usuario");
     }
 
@@ -331,8 +400,11 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
         d->anotacoes.push_back(anotacao);
         try {
             d->salvar();
-        } catch (...) {
+        } catch (const std::exception& e) {
             d->retirar(id);
+            diario::aviso("recusa", "escrita em LBA " + std::to_string(inicio) +
+                                        " NAO feita: o registro de desfazer nao pode ser "
+                                        "gravado - " + e.what());
             throw;
         }
     }
@@ -343,7 +415,11 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
     // ficar no registro para ser desfeita depois.
     try {
         d->abaixo->escreverSetores(inicio, quantidade, origem, prioridade);
-    } catch (...) {
+    } catch (const std::exception& e) {
+        diario::erro("escrita", "gravacao em LBA " + std::to_string(inicio) + " + " +
+                                    std::to_string(quantidade) + " setores FALHOU: " +
+                                    e.what() + "; anotacao " + std::to_string(id) +
+                                    " retirada do registro");
         std::lock_guard<std::mutex> trava(d->mtx);
         d->retirar(id);
         try {
@@ -409,7 +485,19 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
         }
     }
 
-    if (!divergencia.empty()) throw ErroDeDispositivo(divergencia);
+    // So metadados: onde, quanto e se conferiu. Os bytes ficam no registro de
+    // desfazer, nunca no diario.
+    if (!divergencia.empty()) {
+        diario::erro("escrita", "anotacao " + std::to_string(id) + ": " + divergencia);
+        throw ErroDeDispositivo(divergencia);
+    }
+    diario::info("escrita", "anotacao " + std::to_string(id) + ": LBA " +
+                                std::to_string(inicio) + " + " + std::to_string(quantidade) +
+                                " setor(es) em " + d->info.descricao + ", " +
+                                std::to_string(anotacao.bytesAlterados().size()) +
+                                " byte(s) alterado(s), " +
+                                (anotacao.verificada ? "releitura confere"
+                                                     : "sem releitura"));
 }
 
 void RegistroDeDesfazer::sincronizar() { d->abaixo->sincronizar(); }
@@ -505,6 +593,10 @@ bool RegistroDeDesfazer::desfazer(std::uint64_t id, bool forcar) {
         std::vector<std::byte> atual(quantidade * bytesPorSetor());
         d->abaixo->lerSetores(inicio, quantidade, atual, Prioridade::Interativa);
         if (atual != depois) {
+            diario::aviso("desfazer", "anotacao " + std::to_string(id) + " (LBA " +
+                                          std::to_string(inicio) +
+                                          ") recusada: o disco nao contem mais o que a "
+                                          "escrita deixou");
             throw EscritaNegada(
                 "desfazer recusado para a anotacao " + std::to_string(id) +
                 ": o disco nao contem mais o que essa escrita deixou (LBA " +
@@ -518,8 +610,22 @@ bool RegistroDeDesfazer::desfazer(std::uint64_t id, bool forcar) {
     // faixa NAO pode ser recusado por ela ser vital - e exatamente a faixa
     // vital que mais precisa de volta o conteudo que tinha. E o rollback do
     // journal.
+    const auto faixaVital = protecaoQueImpede(inicio, quantidade);
     d->abaixo->escreverSetores(inicio, quantidade, antes, Prioridade::Interativa);
     d->abaixo->sincronizar();
+
+    // Um desfazer forcado, ou que regrava uma faixa vital, e exatamente o que
+    // um registro adulterado faria: vai como AVISO, para ser achado depois.
+    std::string texto = "anotacao " + std::to_string(id) + " desfeita: LBA " +
+                        std::to_string(inicio) + " + " + std::to_string(quantidade) +
+                        " setor(es) em " + d->info.descricao;
+    if (forcar) texto += " (FORCADO, sem conferir o disco)";
+    if (faixaVital) texto += " (faixa protegida: " + faixaVital->motivo + ")";
+    if (forcar || faixaVital) {
+        diario::aviso("desfazer", texto);
+    } else {
+        diario::info("desfazer", texto);
+    }
 
     std::lock_guard<std::mutex> trava(d->mtx);
     for (AnotacaoDeEscrita& a : d->anotacoes) {
@@ -606,6 +712,7 @@ const std::string& RegistroDeDesfazer::arquivoDoRegistro() const {
 
 void RegistroDeDesfazer::carregarRegistro() {
     if (d->cfg.arquivoDoRegistro.empty()) return;
+    d->exigirRegistroProtegido(/*arquivoTemDeExistir=*/true);
     std::ifstream entrada(d->cfg.arquivoDoRegistro, std::ios::binary);
     if (!entrada) {
         throw ErroDeDispositivo("nao foi possivel ler o registro de desfazer em '" +
@@ -662,14 +769,11 @@ void RegistroDeDesfazer::carregarRegistro() {
 }
 
 std::string caminhoPadraoDoRegistro(const std::string& alvo) {
-    // Um caminho de DISPOSITIVO comeca por duas barras, em qualquer grafia que
-    // o Windows aceite: \\.\PhysicalDrive2, //./PhysicalDrive2, \\?\...,
-    // \\.\C:, \\.\GLOBALROOT\Device\Harddisk2\DR0. Nenhuma delas + sufixo e um
-    // arquivo gravavel, entao o nome do registro e o nome do dispositivo com
-    // os separadores trocados por '_'.
+    // Nenhuma grafia de dispositivo + sufixo e um arquivo gravavel, entao o
+    // nome do registro e o nome do dispositivo com os separadores trocados
+    // por '_'.
     const auto ehBarra = [](char c) { return c == '\\' || c == '/'; };
-    const bool dispositivo = alvo.size() >= 2 && ehBarra(alvo[0]) && ehBarra(alvo[1]);
-    if (!dispositivo) return alvo + ".desfazer.txt";
+    if (!alvoEhDispositivo(alvo)) return alvo + ".desfazer.txt";
 
     std::size_t i = 0;
     while (i < alvo.size() && (ehBarra(alvo[i]) || alvo[i] == '.' || alvo[i] == '?')) ++i;
@@ -683,18 +787,20 @@ std::string caminhoPadraoDoRegistro(const std::string& alvo) {
     while (!nome.empty() && nome.back() == '_') nome.pop_back();
     if (nome.empty()) nome = "dispositivo";
 
-    // A pasta e FIXA e sempre gravavel pelo usuario: %LOCALAPPDATA%\DiskEditor.
-    // A pasta atual nao serve: a GUI aberta por um atalho pode ter como pasta
-    // atual C:\Windows\System32, e com o registro gravado ANTES do setor uma
-    // pasta sem permissao faria toda escrita falhar. CLI e GUI usam a mesma.
-    std::filesystem::path pasta;
-    if (const char* local = std::getenv("LOCALAPPDATA"); local != nullptr && *local != '\0') {
-        pasta = std::filesystem::path(local) / "DiskEditor";
-        std::error_code erro;
-        std::filesystem::create_directories(pasta, erro);
-        if (erro) pasta.clear();
+    // A pasta e FIXA: %ProgramData%\DiskEditor, a mesma na CLI e na GUI. A
+    // pasta atual nao serve (a GUI aberta por um atalho pode ter como pasta
+    // atual C:\Windows\System32). E ate 01/12/2026 era %LOCALAPPDATA%, que
+    // QUALQUER processo do usuario grava sem elevacao: um registro plantado
+    // ali seria aplicado ao disco pelo programa elevado. O %ProgramData% deixa
+    // o usuario criar pastas, mas nao mexer nas que o administrador criou; a
+    // pasta e criada com dono Administradores e permissoes so de
+    // administrador na primeira gravacao (pasta_protegida.cpp), e conferida
+    // antes de cada leitura.
+    std::filesystem::path base("C:\\ProgramData");
+    if (const char* dados = std::getenv("ProgramData"); dados != nullptr && *dados != '\0') {
+        base = dados;
     }
-    return (pasta / (nome + ".desfazer.txt")).string();
+    return (base / "DiskEditor" / (nome + ".desfazer.txt")).string();
 }
 
 // ---------------------------------------------------------------------------

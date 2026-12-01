@@ -22,13 +22,6 @@
 namespace disco::cli {
 namespace {
 
-/// Um caminho que comece com "\\.\" e um dispositivo do Windows; qualquer
-/// outro e um arquivo de imagem. E a mesma decisao que o `CreateFileW` toma
-/// internamente, so que explicita.
-[[nodiscard]] bool pareceDispositivo(const std::string& caminho) {
-    return caminho.rfind("\\\\.\\", 0) == 0 || caminho.rfind("//./", 0) == 0;
-}
-
 }  // namespace
 
 PilhaDeDispositivos abrirAlvo(const Argumentos& args) {
@@ -42,7 +35,10 @@ PilhaDeDispositivos abrirAlvo(const Argumentos& args) {
     const bool escrita = args.temOpcao("escrita");
 
     DispositivoPtr meio;
-    if (pareceDispositivo(alvo)) {
+    // A mesma regra da GUI e do registro de desfazer (dispositivo.hpp). Antes
+    // a CLI so reconhecia \\.\ e //./, e \\?\PhysicalDrive2 caia no ramo da
+    // imagem, por fora da recusa do disco do sistema.
+    if (alvoEhDispositivo(alvo)) {
         // O disco que contem o volume de boot nunca tem a escrita liberada.
         // Nao e conservadorismo: o Windows recusaria a gravacao de todo modo, e
         // abrir com GENERIC_WRITE sem necessidade so aumenta o risco.
@@ -83,6 +79,11 @@ PilhaDeDispositivos abrirAlvo(const Argumentos& args) {
 
     RegistroDeDesfazer::Config desfazer;
     desfazer.arquivoDoRegistro = args.opcao("registro", "registro-desfazer.txt");
+    // Disco fisico: o registro so e lido e gravado de pasta protegida, mesmo
+    // que o caminho tenha vindo de --registro. O registro de um disco fisico e
+    // aplicado por um processo elevado, e e isso que pede a protecao, nao o
+    // lugar onde o arquivo esta.
+    desfazer.exigirArquivoProtegido = alvoEhDispositivo(alvo);
     // Pela linha de comando a confirmacao interativa nao faz sentido em
     // script: quem passa --escrita ja declarou a intencao. A protecao que
     // continua valendo e a das faixas vitais, que recusa a escrita por si.
@@ -103,6 +104,11 @@ VolumeAberto montarDaLinhaDeComando(const Argumentos& args,
         // particoes ("superfloppy").
         aberto.dispositivo = pilha.topo;
         aberto.sistema = montar(aberto.dispositivo);
+        if (!aberto.sistema &&
+            palpitarSistemaDeArquivos(*aberto.dispositivo, 0) ==
+                PalpiteDeSistemaDeArquivos::BitLocker) {
+            throw ErroDeEstrutura("o alvo nao pode ser montado: " + explicacaoDoBitLocker());
+        }
         if (!aberto.sistema) {
             throw ErroDeEstrutura(
                 "nenhum sistema de arquivos reconhecido no inicio do alvo. "
@@ -127,6 +133,10 @@ VolumeAberto montarDaLinhaDeComando(const Argumentos& args,
 
     aberto.sistema = montar(aberto.dispositivo);
     if (!aberto.sistema) {
+        if (particao->palpite == PalpiteDeSistemaDeArquivos::BitLocker) {
+            throw ErroDeEstrutura("a particao " + std::to_string(aberto.numeroDaParticao) +
+                                  " nao pode ser montada: " + explicacaoDoBitLocker());
+        }
         // O ext2/3/4 e reconhecido (0xEF53 no byte 1024), mas o programa so le
         // o superbloco dele: dizer isso e mais honesto que "desconhecido".
         if (particao->palpite == PalpiteDeSistemaDeArquivos::Ext2Ext3Ext4) {

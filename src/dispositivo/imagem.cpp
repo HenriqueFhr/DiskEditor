@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "disco/dispositivo/dispositivo.hpp"
+#include "disco/nucleo/diario.hpp"
 
 namespace disco {
 namespace {
@@ -176,7 +177,21 @@ DispositivoPtr abrirImagem(const std::string& caminho, bool permitirEscrita,
     if (bytesPorSetor == 0 || (bytesPorSetor & (bytesPorSetor - 1)) != 0) {
         throw ErroDeDispositivo("o tamanho de setor precisa ser potencia de dois");
     }
-    return std::make_shared<DispositivoImagem>(caminho, permitirEscrita, bytesPorSetor);
+    // Um dispositivo aberto como "imagem" passaria por fora da recusa do disco
+    // do sistema, que so abrirDiscoFisico faz. A recusa e aqui, na camada 1,
+    // e nao em quem chama: o campo "imagem" da GUI aceita texto livre.
+    if (alvoEhDispositivo(caminho)) {
+        throw ErroDeDispositivo("'" + caminho +
+                                "' e um dispositivo, nao um arquivo de imagem: ele e "
+                                "aberto como disco fisico (com as protecoes do disco do "
+                                "sistema), nunca como imagem");
+    }
+    auto imagem = std::make_shared<DispositivoImagem>(caminho, permitirEscrita, bytesPorSetor);
+    diario::info("abrir", "imagem '" + caminho + "' aberta para " +
+                              (permitirEscrita ? "LEITURA E ESCRITA" : "leitura") + ", " +
+                              std::to_string(imagem->totalDeSetores()) + " setores de " +
+                              std::to_string(bytesPorSetor) + " B");
+    return imagem;
 }
 
 DispositivoPtr criarImagem(const std::string& caminho, std::uint64_t tamanhoEmBytes,

@@ -15,7 +15,7 @@ Explicação de fundo para cada tópico: `docs/GUIA_DO_PROJETO.md`.
 
 ```powershell
 cd C:\Users\henri\Documents\diskeditor
-.\compilar.ps1 -Testar                        # 17 executáveis OK, 360 casos
+.\compilar.ps1 -Testar                        # 22 executáveis OK, 422 casos
 mkdir C:\Users\henri\demo -Force; cd C:\Users\henri\demo
 Remove-Item demo.img, demo.img.desfazer.txt, rpi.img -ErrorAction SilentlyContinue
 $C = "C:\Users\henri\Documents\diskeditor\build\disco-cli.exe"
@@ -96,7 +96,7 @@ reserva para perguntas.
   desfazer **é** um journal, e o deadlock acontece entre recursos reais do
   programa."
 - "Os números: C++20, sem biblioteca além da de interface gráfica, dois executáveis estáticos,
-  27 comandos e 360 casos de teste."
+  30 comandos e 422 casos de teste."
 
 ---
 
@@ -223,6 +223,23 @@ D----                 512           43 ...            2048    SUBPASTA\
   `0xE5` e libera a cadeia na FAT. O primeiro caractere se perdeu, e o
   programa mostra `?` em vez de inventar."
 
+**Opcional (30 s), o conteúdo do apagado continua no disco:**
+
+```powershell
+& $C buscar demo.img --texto=CONFIDENCIAL --particao=1
+```
+
+**Saída esperada (trecho):**
+
+```
+#1  LBA 4141, byte 8 do setor  (offset absoluto 2120200 = 0x205A08)
+    cluster 47: LIVRE - o dado esta num cluster que o sistema de arquivos nao usa (resto de arquivo apagado?)
+```
+
+**O que falar:** "A busca lê setores, sem montar nada. O texto do arquivo
+apagado está num cluster que a FAT marca como livre: apagar não zera o
+conteúdo. E a busca responde a pergunta inversa: de quem é este setor."
+
 ```powershell
 & $C clusters demo.img "\RELATORI.TXT" --particao=1
 ```
@@ -314,15 +331,17 @@ gravado.
 ```powershell
 & $C cat demo.img "\RELATORI.TXT" --particao=1 | Select-Object -First 1   # LINHA 001: ...
 Get-FileHash demo.img -Algorithm SHA256        # F08A0516...C235 (mudou)
-& $C desfazer demo.img --tudo --escrita
+& $C desfazer demo.img --tudo --escrita        # pergunta "confirma a restauracao...?": responda s
 Get-FileHash demo.img -Algorithm SHA256        # 8316AF1D...E853 (idêntico ao original)
+& $C hash demo.img                             # o mesmo SHA-256, calculado pelo próprio programa
 ```
 
 **Saída esperada do `desfazer` (trecho):**
 
 ```
+  confirma a restauracao desta anotacao? [s/N] s
   restaurado: 512 bytes conferidos no meio fisico, 0 divergente(s)
-resumo: 1 de 1 desfeita(s); 512 bytes conferidos, 0 divergente(s)
+resumo: 1 de 1 desfeita(s), 0 cancelada(s); 512 bytes conferidos, 0 divergente(s)
 ```
 
 **O que falar:**
@@ -334,6 +353,12 @@ resumo: 1 de 1 desfeita(s); 512 bytes conferidos, 0 divergente(s)
   ideia do `$LogFile` do NTFS."
 - "Depois de gravar, o programa relê **por baixo do cache**."
 - "O desfazer devolve o SHA-256 idêntico ao original."
+- "O desfazer também pede confirmação: o que ele grava vem de um **arquivo**,
+  e um arquivo pode ter sido editado fora do programa. Ele confere que o
+  disco ainda está como a escrita deixou, mostra o antes e depois e avisa se
+  a restauração cai numa estrutura vital. No disco físico, o registro fica
+  numa pasta que só administradores gravam." (É a resposta à pergunta da
+  apresentação inicial; detalhes em `docs/PENDENCIAS.md`, P1.)
 - "Isto foi verificado **em imagem**. Num pendrive ou VHD ainda não."
 
 ---
@@ -502,13 +527,15 @@ preço é uma obrigação de projeto."
   bootavel" aparece nos primeiros bytes);
 - os painéis de cache e de tarefas.
 
-**O que falar:** "São treze painéis ancoráveis. A navegação
+**O que falar:** "São quatorze painéis ancoráveis. A navegação
 não sabe se o volume é FAT32 ou NTFS: só chama a interface comum. A janela
 abriu em somente leitura."
 
 **Se editar pela GUI**, o journal vai para `<imagem>.desfazer.txt`, o mesmo
-arquivo da CLI (corrigido em 03/11; veja a seção 12 do guia). Mesmo assim, a
-demonstração de edição é mais segura pela CLI, que mostra cada passo no terminal.
+arquivo da CLI (corrigido em 03/11; veja a seção 12 do guia). O "desfazer"
+do painel abre a confirmação com o antes e depois (desde 01/12; **ainda não
+conferida na tela**). Mesmo assim, a demonstração de edição é mais segura
+pela CLI, que mostra cada passo no terminal.
 
 ---
 
@@ -561,7 +588,7 @@ soma de verificacao ........ confere (crc32c)
     leitura é recusada, em vez de devolver bytes errados."
 - "**Como sei que o leitor está certo sem o disco real?** Fabrico FAT32 e NTFS
   byte a byte, com casos difíceis: fixup, data run com deslocamento negativo,
-  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 360
+  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 422
   casos. Para o ext4, comparo com um superbloco gravado pelo `mke2fs` real. E
   um fuzzer muta as estruturas para provar que bytes forjados são recusados,
   e não derrubam o programa: ele achou nove defeitos, todos corrigidos."

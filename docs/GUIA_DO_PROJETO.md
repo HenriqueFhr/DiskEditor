@@ -51,9 +51,9 @@ isolados: eles são **a infraestrutura que o programa usa**.
 | Item | Valor |
 |---|---|
 | Linguagem / UI | C++20, interface gráfica de painéis sobre Win32 + OpenGL 3, ligação estática |
-| Executáveis | `disco-cli.exe` (27 comandos) e `diskeditor.exe` (13 painéis) |
-| Testes | 360 casos em 17 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
-| Base didática | 115 tópicos em 17 unidades: 105 dos slides e 10 de extensão declarada |
+| Executáveis | `disco-cli.exe` (30 comandos) e `diskeditor.exe` (14 painéis) |
+| Testes | 422 casos em 22 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
+| Base didática | 117 tópicos em 17 unidades: 106 dos slides e 11 de extensão declarada |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes |
 
 **O que falta, sem rodeios.** O programa nunca leu o disco real deste PC (a
@@ -68,7 +68,7 @@ durante uma operação foi só simulada.
 ## 2. Arquitetura: as cinco camadas
 
 ```
-Camada 4  APRESENTAÇÃO      src/cli (27 comandos) · src/ui (13 painéis) · src/didatico
+Camada 4  APRESENTAÇÃO      src/cli (30 comandos) · src/ui (14 painéis) · src/didatico
 Camada 3  SISTEMA DE ARQ.   SistemaDeArquivos ← VolumeFAT32 · VolumeNTFS
                             superbloco ext2/3/4 (só o superbloco) · fábrica do cartão do Pi
                             sondas de eventos (achados → evento síncrono)
@@ -687,8 +687,9 @@ era gravar e depois anotar. Num disco físico o caminho padrão do registro era
 **depois** que o disco já tinha mudado, e a edição ficava sem desfazer. Agora,
 se o registro não puder ser salvo, a escrita não acontece
 (`RegistroDeDesfazer::escreverSetores`, passo 4), e o registro de um disco
-físico vai para `%LOCALAPPDATA%\DiskEditor\PhysicalDriveN.desfazer.txt`, em qualquer grafia do caminho
-(`caminhoPadraoDoRegistro`). É o *write-ahead logging* do journal do NTFS
+físico vai para `%ProgramData%\DiskEditor\PhysicalDriveN.desfazer.txt`, em qualquer grafia do caminho
+(`caminhoPadraoDoRegistro`), numa pasta que só administradores gravam
+(`pasta_protegida.cpp`, desde 01/12/2026; antes era `%LOCALAPPDATA%`). É o *write-ahead logging* do journal do NTFS
 aplicado ao programa.
 
 **Revisão de 10/11.** Uma revisão de bugs sobre esse código achou e corrigiu
@@ -1119,11 +1120,12 @@ Depois de gravar, relê o meio **por baixo do cache**. O journal fica em
 ### 7.2 GUI (`src/ui/`)
 
 - **Janela:** Win32 + OpenGL 3 com painéis ancoráveis (`aplicativo.cpp`).
-- **Treze painéis:** dispositivo, partições, navegação, clusters, mapa,
-  hexadecimal, cache, escalonador, escalonador de CPU, tarefas, travas, desfazer
-  e ajuda. O de CPU (`painel_escalonador_cpu.cpp`) foi aberto na tela em 10/11:
-  o Gantt e a tabela batem com `cpu` na CLI. Não há painel para o vetor de
-  eventos.
+- **Quatorze painéis:** dispositivo, partições, navegação, clusters, mapa,
+  hexadecimal, cache, escalonador, escalonador de CPU, tarefas, travas, desfazer,
+  vetor de eventos e ajuda. O de CPU (`painel_escalonador_cpu.cpp`) foi aberto na tela em 10/11:
+  o Gantt e a tabela batem com `cpu` na CLI. O do vetor de eventos
+  (`painel_eventos.cpp`) foi aberto na tela em 01/12: a demonstração dá a
+  mesma ordem de atendimento da CLI.
 - **`Sessao`** (`sessao.cpp`) é o estado compartilhado. Ao trocar de alvo,
   **cancela e espera** as tarefas antes de destruir o dispositivo
   (`:7-15`), para evitar uso de memória liberada.
@@ -1137,7 +1139,7 @@ Depois de gravar, relê o meio **por baixo do cache**. O journal fica em
 
 ### 7.3 Modo didático (`src/didatico/`)
 
-São 115 `Topico`s em 17 unidades: 105 dos slides e 10 de extensão. Cada um
+São 117 `Topico`s em 17 unidades: 106 dos slides e 11 de extensão. Cada um
 liga o **conceito do slide**, a **estrutura real** e o **comando que mede**. A
 procedência é marcada como "slide" ou "extensão" (`didatico.hpp:17-23`).
 
@@ -1182,7 +1184,8 @@ Contagem por executável, conferida em 10/11/2026 no commit `317f99a`
 O `teste_fuzz` tem 3 casos `PROVA`, mas o do meio percorre 3000 imagens
 mutadas (seção 8.4). Os 17 passaram em 10/11 com `ctest` sequencial. A
 repetição com `ctest -j 8` dez vezes seguidas foi feita em 03/11, sobre os 245
-casos de então, e **não** foi repetida para os 360.
+casos de então, e refeita em 01/12 sobre os 403 (21 executáveis): dez rodadas,
+nenhuma falha.
 
 ### 8.2 As fábricas conferem o leitor
 
@@ -1301,8 +1304,8 @@ imagens-base do fuzzer.
 
 | Afirmação | Situação |
 |---|---|
-| 360 casos passam (17 executáveis) | **Verificado** (10/11/2026, `ctest` sequencial, depois da revisão de bugs) |
-| A suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 360 |
+| 422 casos passam (22 executáveis) | **Verificado** (01/12/2026, `ctest` sequencial, com busca, `gravar` e o painel de eventos; 360 em 17 até 10/11) |
+| A suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 01/12**, com 403 casos em 21 executáveis: 10 de 10 rodadas sem falha (antes, em 03/11, com 245) |
 | Imagem FAT32 da fábrica lida pelo leitor (partições, lacuna de 1 MiB, `?EGREDO.TXT`, nome longo, 12 faixas, espaço livre) | **Verificado** em `.img` |
 | Ciclo `editar` → `desfazer` com SHA-256 idêntico | **Verificado** em `.img`. Em 03/11: original `8316AF1D…E853`, editado `F08A0516…C235`, desfeito `8316AF1D…E853` |
 | Recusa sem `--escrita` (código 2) e na faixa vital (código 3) | **Verificado** em `.img` |
@@ -1326,7 +1329,8 @@ imagens-base do fuzzer.
 | GPT | **Só sobre GPTs fabricadas** nos testes |
 | Ler a GPT, a partição EFI e o `C:` deste PC | **Não feito**: exige administrador |
 | Escrever em pendrive ou VHD | **Não feito**: `scripts/teste-alvo-fisico.ps1` está pronto, mas **não foi executado** |
-| ext4 além do superbloco, LZNT1, exFAT, busca de bytes, edição por caminho | **Não implementado** |
+| ext4 além do superbloco, LZNT1, exFAT | **Não implementado** |
+| Busca de bytes (`buscar`) e gravação num arquivo pelo caminho (`gravar`) | **Verificado** (01/12) em `.img`, na CLI e no `teste_cli` |
 
 **Ressalva sobre medidas.** `tarefas --comparar` na imagem de 64 MiB dura
 microssegundos e a ocupação oscila muito. Em 03/11 deu 4,7% × 90,5%; outra vez

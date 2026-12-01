@@ -75,6 +75,10 @@ private:
     bool temSelecao_{false};
     char entradaHex_[3]{};
     bool pedindoConfirmacao_{false};
+    /// Por que a ultima gravacao foi recusada. Mostrado DENTRO do painel: na
+    /// barra de estado a mensagem ficava cortada na borda da janela, e o byte
+    /// alterado continuava na tela - parecia que tinha gravado.
+    std::string recusaDaGravacao_;
 
     // -----------------------------------------------------------------------
     void desenharBarraDeNavegacao(Sessao& sessao, const InfoDispositivo& info) {
@@ -314,13 +318,25 @@ private:
                                 " (e, com a escrita liberada, alterar)");
         }
 
+        if (!recusaDaGravacao_.empty()) {
+            ImGui::Separator();
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f),
+                               "GRAVACAO RECUSADA - nada foi escrito no disco: %s",
+                               recusaDaGravacao_.c_str());
+            ImGui::PopTextWrapPos();
+        }
+
         if (alteracoes_.empty()) return;
 
         ImGui::Separator();
         ImGui::TextColored(ImVec4(0.98f, 0.75f, 0.30f, 1.0f),
                            "%zu byte(s) alterado(s) e NAO gravado(s)", alteracoes_.size());
         ImGui::SameLine();
-        if (ImGui::Button("descartar")) alteracoes_.clear();
+        if (ImGui::Button("descartar")) {
+            alteracoes_.clear();
+            recusaDaGravacao_.clear();
+        }
         ImGui::SameLine();
         if (ImGui::Button("gravar no disco")) pedindoConfirmacao_ = true;
 
@@ -400,8 +416,10 @@ private:
             dispositivo->sincronizar();
 
             alteracoes_.clear();
+            recusaDaGravacao_.clear();
             carregado_ = false;   // forca a releitura, para mostrar o disco real
         } catch (const std::exception& e) {
+            recusaDaGravacao_ = e.what();
             sessao.relatarErro(e.what());
         }
     }

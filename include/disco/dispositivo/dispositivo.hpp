@@ -146,8 +146,24 @@ using DispositivoPtr = std::shared_ptr<Dispositivo>;
 // Implementacoes concretas da camada 1.
 // ---------------------------------------------------------------------------
 
+/// O caminho nomeia um DISPOSITIVO do Windows, e nao um arquivo. A regra unica
+/// do programa: CLI, GUI, abrirImagem e o caminho do registro de desfazer
+/// decidem por ela.
+///
+/// Dispositivo: um prefixo de namespace (\\.\ ou \\?\, com barras em qualquer
+/// sentido) seguido de um nome de dispositivo - PhysicalDrive2, C:,
+/// GLOBALROOT\Device\Harddisk2\DR0.
+///
+/// NAO e dispositivo, embora comece por duas barras:
+///   \\servidor\pasta\x.img      compartilhamento de rede (UNC)
+///   \\?\C:\imagens\x.img        caminho longo de arquivo
+///   \\?\UNC\servidor\pasta\x    caminho longo de rede
+[[nodiscard]] bool alvoEhDispositivo(const std::string& caminho);
+
 /// Arquivo de imagem (.img, .dd, VHD cru). Funciona sem privilegio algum e e o
-/// alvo padrao de todo teste de ESCRITA.
+/// alvo padrao de todo teste de ESCRITA. Recusa um caminho de dispositivo
+/// (`alvoEhDispositivo`): aberto como "imagem", um disco fisico escaparia da
+/// recusa do disco do sistema, que so `abrirDiscoFisico` faz.
 [[nodiscard]] DispositivoPtr abrirImagem(const std::string& caminho,
                                          bool permitirEscrita = false,
                                          std::size_t bytesPorSetor = 512);

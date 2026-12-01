@@ -79,6 +79,15 @@ public:
         bool exigirConfirmacao{true};       ///< ver `definirConfirmador`
         bool verificarDepoisDeGravar{true};
         std::size_t limiteDeAnotacoes{10000};
+        /// Disco fisico: o arquivo do registro so e lido ou gravado se ele e a
+        /// pasta dele tiverem dono e permissoes que so contas confiaveis
+        /// alteram (ver pasta_protegida.hpp). Sem isso, um processo sem
+        /// privilegio poderia plantar um registro que o programa elevado
+        /// aplicaria ao disco no desfazer.
+        bool exigirArquivoProtegido{false};
+        /// Contas que podem ser donas do registro protegido. Vazio: o padrao,
+        /// Administradores e SYSTEM. Os testes, sem elevacao, passam o usuario.
+        std::vector<std::string> sidsConfiaveis;
     };
 
     RegistroDeDesfazer(DispositivoPtr abaixo, Config config);
@@ -171,10 +180,17 @@ struct PilhaDeDispositivos {
 /// Arquivo padrao do registro de desfazer de um alvo, o mesmo na CLI e na GUI.
 /// Imagem: "<imagem>.desfazer.txt", ao lado dela. Disco fisico, em qualquer
 /// grafia ("\\.\PhysicalDrive2", "//./PhysicalDrive2", "\\.\C:"):
-/// "%LOCALAPPDATA%\DiskEditor\PhysicalDrive2.desfazer.txt", porque o nome do
-/// dispositivo + sufixo nao e um caminho de arquivo valido, e a pasta atual
-/// pode nao ser gravavel. O numero N muda entre conexoes; por isso o desfazer
-/// confere o conteudo do disco antes de restaurar.
+/// "%ProgramData%\DiskEditor\PhysicalDrive2.desfazer.txt", numa pasta que so
+/// administradores gravam (ver `Config::exigirArquivoProtegido`), porque o
+/// nome do dispositivo + sufixo nao e um caminho de arquivo valido e porque o
+/// registro de um disco fisico e aplicado por um processo elevado. O numero N
+/// muda entre conexoes; por isso o desfazer confere o conteudo do disco antes
+/// de restaurar. A funcao so calcula o caminho: a pasta e criada, protegida,
+/// na primeira gravacao do registro.
 [[nodiscard]] std::string caminhoPadraoDoRegistro(const std::string& alvo);
+
+// `alvoEhDispositivo` (a decisao "disco fisico ou imagem", que tambem escolhe
+// o caminho do registro e liga `exigirArquivoProtegido`) fica em
+// dispositivo.hpp, junto de abrirImagem e abrirDiscoFisico.
 
 }  // namespace disco

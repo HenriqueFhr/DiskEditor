@@ -12,7 +12,11 @@
       4. confere as recusas: sem --escrita, na tabela de particoes, no setor
          de boot da FAT32 e no disco do sistema;
       5. ciclo editar -> desfazer com SHA-256 do disco inteiro antes, depois
-         de editar e depois de desfazer (o primeiro e o ultimo devem ser iguais);
+         de editar e depois de desfazer (o primeiro e o ultimo devem ser iguais).
+         O SHA-256 e calculado duas vezes, pelo PowerShell e pelo comando
+         `hash` do proprio programa, e os dois tem de conferir. Confere tambem
+         que o registro de desfazer foi para %ProgramData%\DiskEditor com dono
+         Administradores (pendencia P1);
       6. leitura do disco do sistema (PhysicalDrive0): GPT, EFI, C: - so leitura;
       7. desanexa o VHD (com -Manter, deixa o arquivo para repetir).
 
@@ -24,7 +28,8 @@
                             # editado e restaurado (SHA-256 conferido)
         ... -SemDiscoReal   # pula o passo 6
 
-    Toda a saida vai para teste-alvo-fisico.log na raiz do projeto.
+    Toda a saida vai para teste-alvo-fisico.log na raiz do projeto, e o diario
+    de operacoes do programa desta execucao para teste-alvo-fisico.diario.log.
 #>
 param(
     [string]$Vhd = (Join-Path $env:USERPROFILE 'Documents\diskeditor-teste.vhd'),
@@ -41,6 +46,10 @@ $log = Join-Path $raiz 'teste-alvo-fisico.log'
 $trabalho = Join-Path $env:TEMP ('diskeditor-fisico-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force $trabalho | Out-Null
 '' | Set-Content -Encoding utf8 $log
+# O diario de operacoes desta execucao fica ao lado do log, e nao no diario
+# geral do usuario: e parte da evidencia do teste.
+$env:DISKEDITOR_DIARIO = Join-Path $raiz 'teste-alvo-fisico.diario.log'
+Remove-Item $env:DISKEDITOR_DIARIO -ErrorAction SilentlyContinue
 
 function Registrar([string]$texto) {
     Write-Host $texto
@@ -62,6 +71,18 @@ function Cli([string[]]$argumentos) {
     foreach ($linha in $saida) { Registrar ([string]$linha) }
     Registrar "  [codigo de saida: $codigo]"
     return $codigo
+}
+
+# SHA-256 do alvo inteiro calculado pelo PROPRIO programa (comando `hash`).
+function HashPeloCli([string]$alvo) {
+    Registrar ''
+    Registrar "> disco-cli hash $alvo"
+    $ErrorActionPreference = 'Continue'
+    $saida = & $cli hash $alvo 2>&1
+    foreach ($linha in $saida) { Registrar ([string]$linha) }
+    $linha = $saida | Where-Object { "$_" -match 'SHA-256 \.+ ([0-9A-F]{64})' } | Select-Object -First 1
+    if ("$linha" -match '([0-9A-F]{64})') { return $Matches[1] }
+    return ''
 }
 
 # SHA-256 do disco inteiro, lido setor a setor pelo dispositivo cru.
@@ -166,11 +187,12 @@ if ($Disco -lt 0) {
 Set-Disk -Number $Disco -IsOffline $true
 Set-Disk -Number $Disco -IsReadOnly $false
 $alvo = "\\.\PhysicalDrive$Disco"
-# O registro de desfazer de disco fisico fica em %LOCALAPPDATA%\DiskEditor e
-# leva o NUMERO do disco, que muda entre conexoes. Um registro velho de outra
+# O registro de desfazer de disco fisico fica em %ProgramData%\DiskEditor (pasta
+# que so administradores gravam; ate 01/12/2026 era %LOCALAPPDATA%) e leva o
+# NUMERO do disco, que muda entre conexoes. Um registro velho de outra
 # execucao seria recusado pelo desfazer (o conteudo nao confere), mas comecar
 # limpo deixa o teste deterministico.
-$registro = Join-Path $env:LOCALAPPDATA "DiskEditor\PhysicalDrive$Disco.desfazer.txt"
+$registro = Join-Path $env:ProgramData "DiskEditor\PhysicalDrive$Disco.desfazer.txt"
 if (Test-Path $registro) { Remove-Item $registro -Force }
 
 try {
@@ -203,19 +225,34 @@ try {
     Registrar "`n== 4. ciclo editar -> desfazer no LBA $lbaLivre"
     $h0 = HashDoDisco $Disco
     Registrar "SHA-256 original ... $h0"
+    $p0 = HashPeloCli $alvo
+    Conferir 'o SHA-256 do comando hash confere com o do PowerShell' ($p0 -eq $h0)
     $c = Cli @('editar', $alvo, "$lbaLivre", '0', 'DE', 'AD', 'BE', 'EF', '--escrita', '--sim', '--particao=1')
     Conferir 'a edicao em area livre e aceita (codigo 0)' ($c -eq 0)
     Conferir 'o registro de desfazer foi gravado' (Test-Path $registro)
+    $donoDaPasta = (Get-Acl (Split-Path $registro)).GetOwner(
+        [System.Security.Principal.SecurityIdentifier]).Value
+    $donoDoArquivo = (Get-Acl $registro).GetOwner(
+        [System.Security.Principal.SecurityIdentifier]).Value
+    Registrar "dono da pasta do registro .. $donoDaPasta; do arquivo .. $donoDoArquivo"
+    Conferir 'a pasta e o registro tem dono Administradores (S-1-5-32-544)' (
+        $donoDaPasta -eq 'S-1-5-32-544' -and $donoDoArquivo -eq 'S-1-5-32-544')
+    $usuarios = (Get-Acl (Split-Path $registro)).Access | Where-Object {
+        $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' }
+    Conferir 'o grupo Usuarios nao tem acesso a pasta do registro' ($null -eq $usuarios)
     $h1 = HashDoDisco $Disco
     Registrar "SHA-256 editado .... $h1"
     Conferir 'o disco mudou' ($h1 -ne $h0)
     [void](Cli @('hex', $alvo, "$lbaLivre", '-n', '1'))
     [void](Cli @('registro', $alvo))
-    $c = Cli @('desfazer', $alvo, '--escrita')
+    # --sim: desde 01/12/2026 o desfazer pede confirmacao, como o editar.
+    $c = Cli @('desfazer', $alvo, '--escrita', '--sim')
     Conferir 'o desfazer termina com codigo 0' ($c -eq 0)
     $h2 = HashDoDisco $Disco
     Registrar "SHA-256 desfeito ... $h2"
     Conferir 'o SHA-256 depois de desfazer e IDENTICO ao original' ($h2 -eq $h0)
+    $p2 = HashPeloCli $alvo
+    Conferir 'e o comando hash diz o mesmo' ($p2 -eq $h2)
 } finally {
     Set-Disk -Number $Disco -IsOffline $false
     if ($criouVhd -and -not $Manter) {

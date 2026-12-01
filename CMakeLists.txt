@@ -72,8 +72,9 @@ find_package(Threads REQUIRED)
 target_link_libraries(disco PUBLIC Threads::Threads)
 
 if(WIN32)
-    # Acesso ao disco fisico e enumeracao de volumes.
-    target_link_libraries(disco PUBLIC setupapi)
+    # Acesso ao disco fisico e enumeracao de volumes; advapi32 para as ACLs da
+    # pasta protegida do registro de desfazer de disco fisico.
+    target_link_libraries(disco PUBLIC setupapi advapi32)
     target_compile_definitions(disco PUBLIC
         UNICODE _UNICODE
         WIN32_LEAN_AND_MEAN
@@ -157,6 +158,18 @@ foreach(arquivo ${DISCO_FONTES_TESTE})
     target_include_directories(${nome} PRIVATE "${CMAKE_SOURCE_DIR}/tests")
     add_test(NAME ${nome} COMMAND ${nome})
 endforeach()
+
+# Teste do EXECUTAVEL disco-cli, de fora: codigos de saida, SHA-256 e diario,
+# que e o que o roteiro e o script de teste em alvo fisico usam. Recebe o
+# caminho do disco-cli compilado; fica em tests/cli/ para nao entrar no
+# GLOB acima, que nao passa argumento.
+if(TARGET disco-cli)
+    add_executable(teste_cli "${CMAKE_SOURCE_DIR}/tests/cli/teste_cli.cpp")
+    target_link_libraries(teste_cli PRIVATE disco)
+    target_include_directories(teste_cli PRIVATE "${CMAKE_SOURCE_DIR}/tests")
+    add_dependencies(teste_cli disco-cli)
+    add_test(NAME teste_cli COMMAND teste_cli $<TARGET_FILE:disco-cli>)
+endif()
 
 # ---------------------------------------------------------------------------
 message(STATUS "DiskEditor ${PROJECT_VERSION}")

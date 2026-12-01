@@ -233,7 +233,14 @@ executáveis linkam sem aviso de compilação e os 17 executáveis de teste
 passam, com 360 casos: bytes 8, tarefas 18, travas 37, banqueiro 17,
 escalonador de CPU 28, eventos 40, cache 14, escalonador 12, desfazer 35,
 MBR 15, GPT 23, FAT32 27, NTFS 44, ext4 15, Raspberry Pi 14, segurança 10 e
-fuzz 3 (o terceiro caso do fuzz percorre 3000 imagens mutadas).
+fuzz 3 (o terceiro caso do fuzz percorre 3000 imagens mutadas). Em
+01/12/2026, com as pendências P1 a P3 (`docs/PENDENCIAS.md`), passaram a ser
+20 executáveis e 388 casos: SHA-256 e BitLocker 11, diário de operações 6 e
+pasta protegida 11. No mesmo dia, o acabamento acrescentou o `teste_cli`
+(13 casos, roda o executável `disco-cli` de fora) e 2 casos à pasta
+protegida: **21 executáveis e 403 casos**. Ainda em 01/12, a busca de bytes
+(`teste_busca`, 12 casos) e os casos de `buscar` e `gravar` no `teste_cli`
+(+7) levaram a **22 executáveis e 422 casos**.
 
 Trabalhando em paralelo, use `-Pasta build-<seumodulo>`: duas invocações do
 Ninja na mesma pasta se atropelam.
@@ -265,8 +272,13 @@ iniciar. As regras são aplicadas pela **camada 1**, não pela interface:
    mudar**: se o registro não puder ser salvo, a escrita não acontece (commit
    `c3641ba`; antes, o setor era gravado primeiro, e num disco físico o
    registro falhava depois da escrita). O registro de um disco físico vai para
-   `%LOCALAPPDATA%\DiskEditor\PhysicalDriveN.desfazer.txt`. O desfazer confere que o disco
-   ainda contém o "depois" de cada anotação antes de restaurar. É a mesma técnica de
+   `%ProgramData%\DiskEditor\PhysicalDriveN.desfazer.txt`, numa pasta com dono
+   Administradores e permissões só de administrador, conferidas antes de ler e
+   de gravar o registro (até 01/12/2026 era `%LOCALAPPDATA%`, que qualquer
+   processo do usuário grava; ver `pasta_protegida.hpp`). O desfazer confere que o disco
+   ainda contém o "depois" de cada anotação antes de restaurar, mostra o antes
+   e depois, avisa quando a restauração cai numa faixa protegida e pede
+   confirmação (CLI e GUI). É a mesma técnica de
    *journaling* que o programa inspeciona no `$LogFile`.
 5. **Confirmação explícita**, com hexdump de antes e depois.
 6. **Verificação após gravar.** O setor é relido e comparado.
@@ -293,7 +305,7 @@ implementação, está em:
   arquivos I a III, sistemas embarcados
 
 Desses cerca de 190 tópicos saiu a **base didática do programa**:
-**115 tópicos em 17 unidades**, 105 dos slides e 10 de extensão declarada, em
+**117 tópicos em 17 unidades**, 106 dos slides e 11 de extensão declarada, em
 `src/didatico/` (`topicos_fundamentos.cpp`, `topicos_processos.cpp`,
 `topicos_memoria.cpp`, `topicos_arquivos.cpp`). Cada tópico registra o texto
 do conceito, a estrutura real de disco ou do programa que o materializa e o
@@ -311,7 +323,10 @@ em modo usuário que lê setores. São eles: hardware e histórico (UCP,
 barramento, pipelining, fases e tipos de sistema), DMA e E/S assíncrona, troca
 de mensagens, jantar dos filósofos, escalonamento de tempo real e de
 multiprocessadores, overlay e partições estáticas/dinâmicas de memória,
-senhas e ACL do NTFS, HPFS, RTOS e Linux embarcado.
+senhas, HPFS, RTOS e Linux embarcado. A ACL saiu desta lista em 01/12/2026:
+o registro de desfazer de disco físico fica numa pasta cuja DACL o programa
+cria e confere entrada por entrada (tópico `lista-de-controle-de-acesso`);
+a ACL dos arquivos do NTFS (`$Secure`) continua não decodificada.
 
 Resumo de onde cada unidade aparece **em código executável**:
 
@@ -339,7 +354,7 @@ Resumo de onde cada unidade aparece **em código executável**:
 | 15 | Espaço livre: bitmap, lista encadeada, tabela de segmentos | `EspacoLivre`, com as três representações sobre os mesmos dados |
 | 16 | Cluster, slack space, FAT12/16/32, FAT1/FAT2, VFAT | `EntradaDeDiretorio::slack()`; contagem de clusters; nomes longos |
 | 16 | NTFS: MFT, journaling | `VolumeNTFS`; `metadados()` mostrando `$MFT`, `$Bitmap`, `$LogFile`; o `RegistroDeDesfazer` como journal do próprio programa (`editar`, `desfazer`, `registro`) |
-| 16 | NTFS: compressão, esparsos | Atributos comprimidos (LZNT1) reconhecidos e com leitura recusada; esparsos lidos com os buracos como zeros. A descompressão não está implementada. Permissões (ACL) não estão na base |
+| 16 | NTFS: compressão, esparsos | Atributos comprimidos (LZNT1) reconhecidos e com leitura recusada; esparsos lidos com os buracos como zeros. A descompressão não está implementada. A ACL dos arquivos do NTFS não é decodificada; a ACL entra na base pelo tópico `lista-de-controle-de-acesso` (unidade 15), com a pasta protegida do registro |
 | 17 | Firmware, UEFI, alinhamento em flash | `Particao::alinhadaEm()` e `particoes --detalhe`, que informa o alinhamento a 1 MiB e o maior alinhamento da partição. A partição EFI do próprio PC exige administrador e ainda não foi lida |
 | 17 | Cartão SD de Raspberry Pi | `imagem-rpi` gera o layout do pi-gen (MBR, `bootfs` FAT32 no LBA 16384 com alinhamento de 8 MiB, `rootfs` ext4, PARTUUID coerente com o `cmdline.txt`); `superbloco` decodifica o superbloco ext4. Do ext4 só se lê o superbloco, os binários de firmware são stubs, a imagem não monta no Linux, e nenhum cartão físico foi lido |
 

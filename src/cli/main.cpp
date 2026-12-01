@@ -11,6 +11,16 @@
 #include <string>
 
 #include "disco/cli/comando.hpp"
+#include "disco/nucleo/diario.hpp"
+
+// O runtime do MinGW expande curingas do argv ANTES do main, como um shell
+// Unix: "\\?\C:\x.img" virava "\\x.img" (o '?' casou com um caractere), e um
+// argumento com '*' viraria a lista de arquivos da pasta atual. Num programa
+// que recebe caminhos de dispositivo e padroes, o argumento tem de chegar como
+// foi digitado. Zero desliga a expansao (lido pelo codigo de partida do CRT).
+extern "C" {
+int _dowildcard = 0;
+}
 
 namespace disco::cli {
 
@@ -194,12 +204,32 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // Diario de operacoes. DISKEDITOR_DIARIO=0 desliga; outro valor troca o
+    // arquivo (os scripts de teste usam isso para guardar o diario da
+    // execucao junto do proprio log).
+    {
+        const char* escolha = std::getenv("DISKEDITOR_DIARIO");
+        const std::string valor = escolha != nullptr ? escolha : "";
+        if (valor != "0") {
+            disco::diario::iniciar(valor.empty() ? disco::diario::caminhoPadrao() : valor, "cli");
+        }
+        std::string linha = nome;
+        for (int i = 2; i < argc; ++i) linha += std::string(" ") + argv[i];
+        disco::diario::info("comando", linha);
+    }
+
     try {
-        return comando->executar(separarArgumentos(argc, argv, 2));
+        const int codigo = comando->executar(separarArgumentos(argc, argv, 2));
+        disco::diario::registrar(codigo == 0 ? disco::diario::Nivel::Info
+                                             : disco::diario::Nivel::Aviso,
+                                 "comando", nome + " terminou com codigo " +
+                                                std::to_string(codigo));
+        return codigo;
     } catch (const std::exception& e) {
         // Toda excecao do programa chega aqui. Mensagem numa linha, codigo de
         // saida diferente de zero: e o que um script de demonstracao espera.
         std::fprintf(stderr, "erro: %s\n", e.what());
+        disco::diario::erro("comando", nome + " terminou com codigo 2: " + e.what());
         return 2;
     }
 }

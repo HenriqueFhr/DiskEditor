@@ -9,6 +9,10 @@
 //      desfazer   devolve ao disco o conteudo anterior de uma escrita (a
 //                 ultima, uma pelo id, ou todas), e confere byte a byte
 //      registro   lista as anotacoes do journal e o estado atual de cada uma
+//      gravar     grava num ARQUIVO pelo caminho (\PASTA\NOTAS.TXT), no lugar:
+//                 o sistema de arquivos traduz o offset do arquivo para os
+//                 clusters e LBAs, e a escrita desce pela mesma pilha (com o
+//                 mesmo journal) que o `editar`
 //
 // O registro fica, por padrao, ao lado da imagem: "<alvo>.desfazer.txt". Um
 // journal e de UM volume; um arquivo unico para todos os alvos permitiria
@@ -18,13 +22,17 @@
 #include <cctype>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "disco/cli/comando.hpp"
+#include "disco/dispositivo/busca.hpp"
+#include "disco/nucleo/diario.hpp"
 
 namespace disco::cli {
 namespace {
@@ -52,32 +60,12 @@ void exigirEscrita(const Argumentos& args, const char* comando) {
         "leitura, e nenhuma camada do programa chega a tentar a gravacao.");
 }
 
+/// Os pedacos da linha de comando ("DE AD", "BEEF") viram bytes pela mesma
+/// regra da busca (`bytesDoHexadecimal`, em busca.hpp).
 [[nodiscard]] std::vector<std::byte> bytesDoTexto(const std::vector<std::string>& pedacos) {
-    std::string hex;
-    for (const auto& p : pedacos) {
-        for (std::size_t i = 0; i < p.size(); ++i) {
-            const char c = p[i];
-            if (c == ' ' || c == ',' || c == ':') continue;
-            if (c == '0' && i + 1 < p.size() && (p[i + 1] == 'x' || p[i + 1] == 'X')) {
-                ++i;
-                continue;
-            }
-            if (!std::isxdigit(static_cast<unsigned char>(c))) {
-                throw std::invalid_argument(std::string("caractere '") + c +
-                                            "' nao e hexadecimal");
-            }
-            hex += c;
-        }
-    }
-    if (hex.empty()) throw std::invalid_argument("nenhum byte informado");
-    if (hex.size() % 2 != 0) {
-        throw std::invalid_argument("numero impar de digitos hexadecimais: cada byte tem dois");
-    }
-    std::vector<std::byte> saida;
-    for (std::size_t i = 0; i < hex.size(); i += 2) {
-        saida.push_back(static_cast<std::byte>(std::stoul(hex.substr(i, 2), nullptr, 16)));
-    }
-    return saida;
+    std::string junto;
+    for (const auto& p : pedacos) junto += p + " ";
+    return bytesDoHexadecimal(junto);
 }
 
 /// Imprime so as linhas de 16 bytes que contem alguma diferenca entre `antes`
@@ -360,8 +348,26 @@ int comandoDesfazer(const Argumentos& argsOriginais) {
     std::printf("DESFAZER - %zu escrita(s), da mais recente para a mais antiga\n", alvo.size());
     std::printf("  registro ................. %s\n", args.opcao("registro").c_str());
 
+    // As faixas vitais entram na tabela de protecao so para AVISAR: o desfazer
+    // grava por baixo delas de proposito (restaurar a tabela de particoes nao
+    // pode ser recusado justamente por ela ser vital). Mas um registro editado
+    // a mao tambem passaria por baixo, e por isso quem confirma precisa saber
+    // que aquela restauracao toca uma estrutura vital.
+    try {
+        for (auto& faixa : faixasDoParticionamento(lerTabelaDeParticoes(*pilha.topo),
+                                                   pilha.topo->totalDeSetores())) {
+            pilha.desfazer->protegerFaixa(std::move(faixa));
+        }
+        if (args.temOpcao("particao") || args.temOpcao("p")) {
+            (void)montarDaLinhaDeComando(args, pilha);
+        }
+    } catch (const ErroDeEstrutura&) {
+        // Sem tabela ou volume legivel nao ha faixa a avisar; o desfazer segue.
+    }
+
     const auto bps = pilha.topo->bytesPorSetor();
     std::size_t feitas = 0;
+    std::size_t canceladas = 0;
     std::size_t bytesConferidos = 0;
     std::size_t divergentesTotais = 0;
     for (const auto& a : alvo) {
@@ -387,6 +393,31 @@ int comandoDesfazer(const Argumentos& argsOriginais) {
         imprimirDiferenca(atual, a.antes, a.primeiroSetor * bps, "no disco agora",
                           "restaurado do registro");
 
+        if (const auto faixa =
+                pilha.desfazer->protecaoQueImpede(a.primeiroSetor, a.quantidadeDeSetores)) {
+            std::printf(
+                "  ATENCAO: esta restauracao grava na faixa protegida [%llu, %llu) - %s.\n"
+                "  O desfazer passa por baixo da protecao (e o rollback do journal), entao\n"
+                "  confira os bytes acima: se o registro foi editado fora do programa, e\n"
+                "  aqui que a estrutura vital seria sobrescrita.\n",
+                static_cast<unsigned long long>(faixa->primeiroSetor),
+                static_cast<unsigned long long>(faixa->primeiroSetor +
+                                                faixa->quantidadeDeSetores),
+                faixa->motivo.c_str());
+        }
+
+        // A mesma confirmacao do `editar`: o desfazer tambem grava no disco, e
+        // o conteudo que ele grava vem de um ARQUIVO, nao do programa. Ver o
+        // antes e depois e o que impede um registro adulterado de ser aplicado
+        // as cegas.
+        if (!confirmar(args, "  confirma a restauracao desta anotacao?")) {
+            std::printf("  cancelado: nada foi gravado para esta anotacao.\n");
+            diario::info("desfazer", "anotacao " + std::to_string(a.id) +
+                                         " cancelada na confirmacao do usuario");
+            ++canceladas;
+            continue;
+        }
+
         if (!pilha.desfazer->desfazer(a.id, args.temOpcao("forcar"))) {
             std::printf("  o registro nao desfez a anotacao %llu\n",
                         static_cast<unsigned long long>(a.id));
@@ -408,8 +439,9 @@ int comandoDesfazer(const Argumentos& argsOriginais) {
     }
     pilha.desfazer->salvarRegistro();
 
-    std::printf("\nresumo: %zu de %zu desfeita(s); %zu bytes conferidos, %zu divergente(s)\n",
-                feitas, alvo.size(), bytesConferidos, divergentesTotais);
+    std::printf("\nresumo: %zu de %zu desfeita(s), %zu cancelada(s); %zu bytes conferidos, "
+                "%zu divergente(s)\n",
+                feitas, alvo.size(), canceladas, bytesConferidos, divergentesTotais);
     std::printf(
         "\nO que o numero significa. Desfazer e o ROLLBACK do journal: o conteudo\n"
         "anterior de cada setor, guardado antes da gravacao, volta ao disco, da\n"
@@ -417,7 +449,12 @@ int comandoDesfazer(const Argumentos& argsOriginais) {
         "o setor voltou a ser, byte a byte, o que era antes da edicao. A recusa\n"
         "quando o disco mudou por fora e a mesma cautela de um journal real, que\n"
         "so reaplica ou desfaz transacoes cujo estado ele reconhece.\n");
-    return divergentesTotais == 0 && feitas == alvo.size() ? 0 : 2;
+    if (divergentesTotais != 0) return 2;
+    if (feitas == alvo.size()) return 0;
+    // Tudo o que nao foi feito foi cancelado pelo usuario: e o mesmo codigo do
+    // `editar` cancelado. Qualquer outra falta (recusa, anotacao nao desfeita)
+    // continua sendo 2.
+    return feitas + canceladas == alvo.size() ? 1 : 2;
 }
 
 // ===========================================================================
@@ -480,6 +517,207 @@ int comandoRegistro(const Argumentos& argsOriginais) {
     return 0;
 }
 
+// ===========================================================================
+// gravar
+// ===========================================================================
+
+int comandoGravar(const Argumentos& argsOriginais) {
+    if (argsOriginais.posicionais.size() < 2) {
+        throw std::invalid_argument(
+            "uso: gravar <alvo> <caminho no volume> (--texto=TEXTO | <bytes em hex> | "
+            "--de=arquivo-local) [--offset=N] [--particao=N] --escrita [--sim]");
+    }
+    exigirEscrita(argsOriginais, "gravar");
+    const auto args = comRegistro(argsOriginais);
+    const std::string caminho = args.posicionais[1];
+
+    // O que gravar: texto, bytes em hexadecimal ou o conteudo de um arquivo
+    // local. O arquivo local e so LIDO; quem e escrito e o arquivo DENTRO do
+    // volume.
+    std::vector<std::byte> dados;
+    std::string origemDosDados;
+    if (args.temOpcao("texto")) {
+        const std::string texto = args.opcao("texto");
+        dados.assign(reinterpret_cast<const std::byte*>(texto.data()),
+                     reinterpret_cast<const std::byte*>(texto.data()) + texto.size());
+        origemDosDados = "texto";
+    } else if (args.temOpcao("de")) {
+        std::ifstream local(args.opcao("de"), std::ios::binary);
+        if (!local) throw std::runtime_error("nao foi possivel ler '" + args.opcao("de") + "'");
+        const std::vector<char> bruto((std::istreambuf_iterator<char>(local)),
+                                      std::istreambuf_iterator<char>());
+        dados.assign(reinterpret_cast<const std::byte*>(bruto.data()),
+                     reinterpret_cast<const std::byte*>(bruto.data()) + bruto.size());
+        origemDosDados = "arquivo local '" + args.opcao("de") + "'";
+    } else if (args.posicionais.size() >= 3) {
+        dados = bytesDoTexto(
+            std::vector<std::string>(args.posicionais.begin() + 2, args.posicionais.end()));
+        origemDosDados = "bytes em hexadecimal";
+    }
+    if (dados.empty()) {
+        throw std::invalid_argument("nada a gravar: use --texto=TEXTO, bytes em hex ou --de=arquivo");
+    }
+    const auto offset = static_cast<std::uint64_t>(args.opcaoNumero("offset", 0));
+
+    const auto pilha = abrirAlvo(args);
+    if (pilha.desfazer == nullptr) {
+        throw std::runtime_error("a pilha montada nao tem registro de desfazer: a escrita nao "
+                                 "seria reversivel, e por isso nao e feita");
+    }
+    // As mesmas protecoes do `editar`: tabela de particoes sempre, e as
+    // estruturas vitais do sistema de arquivos, que a montagem declara.
+    for (auto& faixa : faixasDoParticionamento(lerTabelaDeParticoes(*pilha.topo),
+                                               pilha.topo->totalDeSetores())) {
+        pilha.desfazer->protegerFaixa(std::move(faixa));
+    }
+    const auto volume = montarDaLinhaDeComando(args, pilha);
+    if (registroExiste(args)) pilha.desfazer->carregarRegistro();
+    SistemaDeArquivos& fs = *volume.sistema;
+
+    const auto entrada = fs.localizar(caminho);
+    if (!entrada) {
+        throw ErroDeEstrutura("'" + caminho + "' nao existe no volume (veja 'ls')");
+    }
+    if (entrada->ehDiretorio) {
+        throw std::invalid_argument("'" + caminho + "' e um diretorio: grava-se num arquivo");
+    }
+
+    // Escrita no lugar: nao pode passar do espaco ALOCADO (o sistema de
+    // arquivos tambem recusa, mas aqui a recusa vem antes da confirmacao, com
+    // codigo 2 - o 3 e so para faixa protegida).
+    if (!entrada->residente &&
+        offset + dados.size() > entrada->tamanhoAlocadoEmBytes) {
+        throw std::out_of_range(
+            "a gravacao (byte " + std::to_string(offset) + " + " +
+            std::to_string(dados.size()) + " bytes) passa do espaco alocado de '" +
+            entrada->caminho + "' (" + std::to_string(entrada->tamanhoAlocadoEmBytes) +
+            " bytes): crescer o arquivo exigiria alocar cluster novo, o que o programa "
+            "nao faz");
+    }
+
+    // O que muda DENTRO do tamanho do arquivo aparece ao le-lo; o que passar
+    // do tamanho, mas couber no ultimo cluster, vai para o SLACK.
+    const std::uint64_t tamanho = entrada->tamanhoEmBytes;
+    const std::size_t dentro =
+        offset < tamanho
+            ? static_cast<std::size_t>(std::min<std::uint64_t>(dados.size(), tamanho - offset))
+            : 0;
+    const auto antes = dentro > 0 ? fs.ler(*entrada, offset, dentro) : std::vector<std::byte>{};
+    const std::vector<std::byte> depois(dados.begin(),
+                                        dados.begin() + static_cast<std::ptrdiff_t>(dentro));
+
+    // Onde isso cai no disco: offset do arquivo -> cluster -> LBA. E a
+    // traducao de endereco logico para fisico que o sistema de arquivos faz.
+    const auto bpc = static_cast<std::uint64_t>(fs.info().bytesPorCluster);
+    Lba baseDaParticao = 0;
+    if (volume.numeroDaParticao != 0) {
+        if (const auto p = lerTabelaDeParticoes(*pilha.topo).particaoNumero(volume.numeroDaParticao)) {
+            baseDaParticao = p->primeiroSetor;
+        }
+    }
+
+    std::printf("GRAVAR - %zu byte(s) em '%s', a partir do byte %llu do arquivo\n", dados.size(),
+                entrada->caminho.c_str(), static_cast<unsigned long long>(offset));
+    std::printf("  origem dos dados ......... %s\n", origemDosDados.c_str());
+    std::printf("  tamanho do arquivo ....... %llu bytes (%llu alocados)\n",
+                static_cast<unsigned long long>(tamanho),
+                static_cast<unsigned long long>(entrada->tamanhoAlocadoEmBytes));
+    if (!entrada->residente && bpc != 0) {
+        const auto clusters = fs.clustersDe(*entrada);
+        const auto primeiro = static_cast<std::size_t>(offset / bpc);
+        const auto ultimo = static_cast<std::size_t>((offset + dados.size() - 1) / bpc);
+        for (std::size_t i = primeiro; i <= ultimo && i < clusters.size(); ++i) {
+            const Lba lbaNoVolume = fs.lbaDoCluster(clusters[i]);
+            std::printf("  cluster %zu do arquivo ..... cluster %llu do volume -> LBA %llu "
+                        "(LBA %llu do disco)\n",
+                        i, static_cast<unsigned long long>(clusters[i]),
+                        static_cast<unsigned long long>(lbaNoVolume),
+                        static_cast<unsigned long long>(lbaNoVolume + baseDaParticao));
+        }
+    } else if (entrada->residente) {
+        std::printf("  conteudo RESIDENTE: fica dentro do registro MFT, que e estrutura "
+                    "protegida\n");
+    }
+    std::printf("  registro de desfazer ..... %s\n", args.opcao("registro").c_str());
+
+    if (dentro == dados.size() && contarDiferencas(antes, depois) == 0) {
+        std::printf("\nO arquivo ja tem esses bytes nessa posicao: nada a gravar.\n");
+        return 0;
+    }
+    if (dentro > 0) {
+        std::printf("\n");
+        imprimirDiferenca(antes, depois, offset, "no arquivo agora", "depois de gravar");
+    }
+    if (dentro < dados.size()) {
+        std::printf(
+            "\n  %zu byte(s) passam do tamanho do arquivo e vao para o SLACK do ultimo\n"
+            "  cluster: ficam no disco, mas NAO aparecem ao ler o arquivo, porque o\n"
+            "  tamanho na entrada de diretorio continua %llu.\n",
+            dados.size() - dentro, static_cast<unsigned long long>(tamanho));
+    }
+    std::printf("\n");
+
+    if (!confirmar(args, "confirma a gravacao no arquivo?")) {
+        std::printf("cancelado: nada foi gravado.\n");
+        return 1;
+    }
+
+    std::uint64_t maiorIdAntes = 0;
+    for (const auto& a : pilha.desfazer->anotacoes()) maiorIdAntes = std::max(maiorIdAntes, a.id);
+
+    try {
+        fs.escrever(*entrada, offset, dados);
+        pilha.topo->sincronizar();
+    } catch (const EscritaNegada& e) {
+        std::printf("RECUSADO: %s\nNada foi gravado.\n", e.what());
+        return 3;
+    }
+
+    // A conferencia relendo PELO SISTEMA DE ARQUIVOS: o que se quer provar e
+    // que o arquivo, lido do jeito normal, mostra o conteudo novo.
+    const auto relido = dentro > 0 ? fs.ler(*entrada, offset, dentro) : std::vector<std::byte>{};
+    const auto divergentes = contarDiferencas(relido, depois);
+    pilha.desfazer->salvarRegistro();
+
+    std::printf("gravado.\n");
+    std::string ids;
+    for (const auto& a : pilha.desfazer->anotacoes()) {
+        if (a.id <= maiorIdAntes) continue;
+        std::printf("  anotacao %llu ............. LBA %llu, %zu setor(es), %s\n",
+                    static_cast<unsigned long long>(a.id),
+                    static_cast<unsigned long long>(a.primeiroSetor), a.quantidadeDeSetores,
+                    a.verificada ? "releitura confere" : "SEM releitura");
+        ids += (ids.empty() ? "" : ", ") + std::to_string(a.id);
+    }
+    std::printf("  relido pelo arquivo ...... %zu byte(s), %zu divergente(s)\n", relido.size(),
+                divergentes);
+    std::printf("  para desfazer ............ disco-cli desfazer %s --escrita%s  (anotacao(oes) "
+                "%s)\n",
+                args.posicionais[0].c_str(),
+                ids.find(',') != std::string::npos ? " --tudo" : "", ids.c_str());
+    std::printf(
+        "\nO que o numero significa. O programa nao escolheu os setores: pediu ao\n"
+        "sistema de arquivos 'o byte %llu do arquivo', e ele traduziu para cluster\n"
+        "e LBA - a mesma traducao de endereco logico para fisico da memoria\n"
+        "virtual. A escrita e NO LUGAR: o tamanho do arquivo e a sua cadeia de\n"
+        "clusters nao mudam, porque crescer exigiria alocar cluster e atualizar\n"
+        "FAT, diretorio e espaco livre juntos - uma transacao que, sem journal do\n"
+        "proprio sistema de arquivos, deixaria o volume inconsistente numa queda.\n",
+        static_cast<unsigned long long>(offset));
+    diario::info("gravar", args.posicionais[0] + ": " + std::to_string(dados.size()) +
+                               " byte(s) em '" + entrada->caminho + "' a partir do byte " +
+                               std::to_string(offset) + ", anotacao(oes) " + ids);
+    return divergentes == 0 ? 0 : 2;
+}
+
+const RegistraComando regGravar{{
+    "gravar",
+    "grava num arquivo do volume pelo caminho, no lugar, com confirmacao e registro de desfazer",
+    "gravar <alvo> <caminho> (--texto=TEXTO | <bytes em hex> | --de=arquivo-local) "
+    "[--offset=N] [--particao=N] --escrita [--sim]",
+    comandoGravar,
+}};
+
 const RegistraComando regEditar{{
     "editar",
     "edicao hexadecimal de setor, com confirmacao e registro de desfazer",
@@ -490,7 +728,7 @@ const RegistraComando regEditar{{
 const RegistraComando regDesfazer{{
     "desfazer",
     "devolve ao disco o conteudo anterior de uma escrita registrada",
-    "desfazer <alvo> --escrita [--tudo | --id=N] [--forcar]",
+    "desfazer <alvo> --escrita [--tudo | --id=N] [--forcar] [--sim] [--particao=N]",
     comandoDesfazer,
 }};
 

@@ -59,9 +59,17 @@ enum class PalpiteDeSistemaDeArquivos {
     Ext2Ext3Ext4,
     LinuxSwap,
     SemFormatacao,
+    /// Volume cifrado pelo BitLocker: o setor de boot se anuncia, mas o resto
+    /// do volume e ilegivel sem a chave. Reconhecido para ser EXPLICADO, nao
+    /// montado.
+    BitLocker,
 };
 
 [[nodiscard]] const char* nomeDoPalpite(PalpiteDeSistemaDeArquivos p);
+
+/// Por que um volume BitLocker nao e montado, para as duas portas (CLI e GUI)
+/// dizerem o mesmo.
+[[nodiscard]] std::string explicacaoDoBitLocker();
 
 /// Uma particao, no formato comum aos dois esquemas.
 struct Particao {

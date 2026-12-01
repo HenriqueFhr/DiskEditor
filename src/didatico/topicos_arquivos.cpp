@@ -369,6 +369,62 @@ std::vector<Topico> topicosDeArquivos() {
         .comoObservar = "disco-cli registro demo.img --id=1",
         .estruturasReais = {"AnotacaoDeEscrita", "FAT1 e FAT2", "$MFTMirr"},
     },
+    {
+        .id = "lista-de-controle-de-acesso",
+        .nome = "Lista de controle de acesso (ACL), dono e grupos",
+        .unidade = 15,
+        .slide = "15-SistemaArquivosII",
+        .procedencia = Procedencia::Slide,
+        .conceito =
+            "A lista de controle de acesso e associada a cada arquivo e diz quais\n"
+            "usuarios podem fazer quais operacoes. Pode ser extensa e tem alto\n"
+            "overhead, porque todo acesso precisa ser verificado contra ela. Alguns\n"
+            "sistemas combinam ACL com grupos (Owner, Group, All). No Windows, cada\n"
+            "objeto tem DONO e uma DACL: uma lista de entradas (ACEs), cada uma com um\n"
+            "sujeito (SID) e uma mascara de direitos (ler, gravar, apagar, trocar\n"
+            "permissoes).",
+        .ondeNoPrograma =
+            "src/dispositivo/pasta_protegida.cpp. O registro de desfazer de um disco "
+            "fisico e aplicado ao disco por um processo ELEVADO; se ficasse numa pasta "
+            "que qualquer processo do usuario grava, um programa sem privilegio poderia "
+            "plantar um registro forjado (o 'confused deputy'). Por isso a pasta "
+            "%ProgramData%\\DiskEditor nasce com dono Administradores e uma DACL "
+            "PROTEGIDA (sem heranca) so com Administradores e SYSTEM, mais uma entrada "
+            "OWNER RIGHTS que tira do dono o direito implicito de trocar permissoes. "
+            "Antes de ler ou gravar, conferirProtecao percorre a DACL entrada por "
+            "entrada - e o 'todo acesso verificado' do slide - e recusa se algum SID "
+            "nao confiavel tiver direito de escrita.",
+        .comoObservar = "build\\teste_pasta_protegida.exe  (sem administrador);  depois de "
+                        "uma escrita em disco fisico: icacls \"%ProgramData%\\DiskEditor\"",
+        .estruturasReais = {"descritor de seguranca (dono + DACL)", "ACE: SID + mascara",
+                            "SDDL O:BAD:P(A;OICI;FA;;;BA)", "$Secure / $SDS no NTFS"},
+    },
+    {
+        .id = "criptografia-de-volume-e-de-arquivo",
+        .nome = "Criptografia de volume (BitLocker) x de arquivo (EFS); hash x CRC",
+        .unidade = 15,
+        .slide = "nao consta dos slides",
+        .procedencia = Procedencia::Extensao,
+        .conceito =
+            "EXTENSAO: os slides tratam a seguranca por senha, grupos e ACL. A cifra e a\n"
+            "camada seguinte. Cifrar o VOLUME (BitLocker) acontece abaixo do sistema de\n"
+            "arquivos: setor de boot, FAT, MFT e dados ficam ilegiveis sem a chave.\n"
+            "Cifrar o ARQUIVO (EFS do NTFS) deixa a estrutura legivel e so o conteudo\n"
+            "daquele arquivo cifrado. E um hash criptografico (SHA-256) nao e cifra:\n"
+            "resume o conteudo de forma que mudar um bit muda tudo, ao contrario do\n"
+            "CRC, que so pega erro acidental.",
+        .ondeNoPrograma =
+            "analisaSetorDeBoot reconhece o BitLocker pelo OEM '-FVE-FS-' ou pelo GUID "
+            "4967D63B-... (o BitLocker To Go mantem uma FAT plausivel, por isso o teste "
+            "vem antes da FAT) e o volume e explicado, nao montado. O EFS e detectado "
+            "pela flag do atributo $DATA, e a leitura daquele arquivo e recusada. O "
+            "comando hash calcula o SHA-256 (src/nucleo/sha256.cpp) para provar que o "
+            "desfazer devolveu o disco bit a bit.",
+        .comoObservar = "disco-cli hash demo.img",
+        .estruturasReais = {"OEM '-FVE-FS-' no setor de boot",
+                            "GUID do BitLocker nos deslocamentos 160 e 424",
+                            "flag de criptografado do atributo NTFS", "SHA-256 (FIPS 180-4)"},
+    },
 
     // -- unidade 16 --------------------------------------------------------
     {

@@ -50,9 +50,9 @@ tópico da ementa ao código e ao comando que o demonstra.
 | Item | Valor | Como foi conferido |
 |---|---|---|
 | Linguagem e interface | C++20; interface gráfica de painéis sobre Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
-| Executáveis | `disco-cli.exe` (27 comandos) e `diskeditor.exe` (13 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 13 arquivos `src/ui/painel_*.cpp` |
-| Testes | **360 casos em 17 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas | `ctest` (17/17) e a linha `OK  N casos` de cada executável |
-| Base didática | 115 tópicos em 17 unidades: 105 dos slides e 10 de extensão declarada | última linha de `disco-cli didatico --ementa` (com a religação dos slides 05, 10 e 17 descrita abaixo) |
+| Executáveis | `disco-cli.exe` (30 comandos) e `diskeditor.exe` (14 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 14 arquivos `src/ui/painel_*.cpp` |
+| Testes | **422 casos em 22 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas, e outro (`teste_cli`) roda o próprio `disco-cli` | `ctest` (22/22) e a linha `OK  N casos` de cada executável |
+| Base didática | 117 tópicos em 17 unidades: 106 dos slides e 11 de extensão declarada | última linha de `disco-cli didatico --ementa` (com a religação dos slides 05, 10 e 17 descrita abaixo) |
 | Avisos de compilação | nenhum aviso do compilador (só um aviso do CMake na configuração) | log da compilação |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
 
@@ -68,7 +68,7 @@ dizem o que foi verificado e o que não foi.
 ## 2. Arquitetura em cinco camadas
 
 ```
-Camada 4  APRESENTAÇÃO      src/cli (27 comandos) · src/ui (13 painéis) · src/didatico
+Camada 4  APRESENTAÇÃO      src/cli (30 comandos) · src/ui (14 painéis) · src/didatico
 Camada 3  SISTEMA DE ARQ.   SistemaDeArquivos ← VolumeFAT32 · VolumeNTFS
                             + superbloco ext2/3/4 (só leitura do superbloco)
                             + fábrica do cartão SD do Raspberry Pi
@@ -1021,6 +1021,40 @@ cruzado imprimiu `listar \BOMBA: 96000 entradas em 0.10 s`.
 NTFS, MBR e GPT fabricadas pelo projeto. O leitor de superbloco ext4 (seção
 3.6), que entrou no mesmo dia, não está entre as imagens-base do fuzzer.
 
+### 4.6 O registro de desfazer como entrada não confiável (01/12)
+
+Na apresentação inicial, a pergunta foi: "e se alguém editar o
+`.desfazer.txt` à mão?". O desfazer aplica ao disco o conteúdo desse arquivo,
+e por projeto passa **por baixo** das faixas vitais (restaurar a tabela de
+partições não pode ser recusado justamente por ela ser vital). Erros
+acidentais já eram recusados pelo leitor e pela conferência do "depois"; uma
+adulteração deliberada não era. No disco físico isso era uma fraqueza real:
+o registro ficava em `%LOCALAPPDATA%`, que qualquer processo do usuário grava
+**sem** elevação, e seria aplicado ao disco pelo programa elevado (um
+*confused deputy*).
+
+Correções:
+
+- **Confirmação no desfazer**, na CLI e na GUI, com o antes e depois e um
+  aviso quando a restauração cai numa faixa protegida.
+- **Pasta protegida**: o registro de disco físico foi para
+  `%ProgramData%\DiskEditor`, criado com dono Administradores e DACL só de
+  administrador; dono, permissões e ponto de reparse são conferidos antes de
+  ler e de gravar. É a matriz de proteção da unidade de memória aplicada aos
+  objetos do sistema de arquivos do Windows: a ACL é a lista de controle de
+  acesso, por objeto, com sujeito e direito.
+
+Junto vieram a **detecção de BitLocker** (volume cifrado é explicado, não
+montado; o BitLocker To Go mantém uma FAT plausível e seria montado por
+engano), o **SHA-256** dentro do programa (comando `hash`, para a prova de
+"voltou ao original" não depender de ferramenta externa) e o **diário de
+operações** (`%LOCALAPPDATA%\DiskEditor\diskeditor.log`: aberturas, recusas,
+escritas, desfazer e erros, nunca o conteúdo de setor). O que foi feito, os
+28 casos de teste novos e o que **não** foi conferido (um volume BitLocker
+real, a pasta protegida com dono Administradores de verdade) estão em
+`docs/PENDENCIAS.md`. O modal "confirmar desfazer" da GUI foi conferido na
+tela em 01/12.
+
 ---
 
 ## 5. Testes e verificação
@@ -1065,7 +1099,8 @@ Os documentos anteriores citam 240 e 245 casos: eram as contagens de 30/10 e
 de eventos. Nesta
 conferência a suíte foi rodada uma vez, em sequência; a repetição com
 `ctest -j 8` dez vezes seguidas foi feita em 03/11, sobre os 245 casos de
-então, e não foi repetida para os 360.
+então, e refeita em 01/12 sobre os 403 (21 executáveis): dez rodadas, nenhuma
+falha.
 
 ### 5.2 As fábricas conferem o leitor
 
@@ -1109,8 +1144,8 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 
 | Afirmação | Situação |
 |---|---|
-| 360 casos passam no `master` (`41f773e`) | **Verificado** em 10/11, `ctest` sequencial |
-| Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 03/11**, com 245 casos; não repetido com 360 |
+| 422 casos passam (22 executáveis, com as pendências, o acabamento, a busca e o `gravar`) | **Verificado** em 01/12, `ctest` sequencial; 360 no `master` (`41f773e`) em 10/11 |
+| Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 01/12**, com 403 casos em 21 executáveis: 10 de 10 rodadas sem falha (antes, em 03/11, com 245) |
 | Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** em 10/11; a execução de 80 000 casos é do autor da revisão e não foi repetida |
 | Os casos de `teste_seguranca` falhavam antes da correção | **Afirmado no commit `b2ba751`**; não repetido aqui |
 | Imagem do cartão SD do Raspberry Pi: partições em LBA 16384 (8 MiB) e 8192 (`--alinhamento=4`), PARTUUID coerente com o `cmdline.txt`, superbloco com crc32c conferindo | **Verificado** na CLI, 10/11 |
@@ -1130,7 +1165,9 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 | Vetor de eventos: `eventos`, `--demonstrar`, escrita interrompível com Ctrl-Break (desfeita) e Ctrl-C (adiado, depois `desfazer --tudo`), SHA-256 original de volta nos dois casos | **Verificado** na CLI, 10/11, por injeção (`--injetar`) |
 | Ctrl-C e Ctrl-Break reais entregues pelo Windows ao vetor de eventos | **Verificado** (10/11), por `GenerateConsoleCtrlEvent` a um console próprio: Ctrl-C adiado, Ctrl-Break desfez com SHA-256 original |
 | Remoção física do dispositivo durante uma operação | **Só simulada**, por injeção |
-| Vetor de eventos na GUI | **Não existe** painel |
+| Vetor de eventos na GUI | **Verificado na tela** (01/12): painel novo; a demonstração dá a mesma ordem de atendimento da CLI, a sinalização manual fica pendente até a fronteira, a varredura do alvo aberto funciona |
+| Confirmação do desfazer na GUI (modal) | **Verificado na tela** (01/12), numa `.img`: "cancelar" não grava, "restaurar" desfaz |
+| `buscar` e `gravar` | **Verificado** em `.img` (01/12): achado com o dono do setor, texto de arquivo apagado em cluster livre, gravação no slack invisível ao `cat` e achada pela busca, desfazer com SHA-256 original |
 | Journal da GUI gravado em arquivo | **Verificado na tela** (10/11): editar e gravar pela GUI, fechar, reabrir, "desfazer a última", SHA-256 original |
 | NTFS e GPT | **Só sobre estruturas fabricadas** nos testes |
 | Ler a GPT, a partição EFI e o `C:` deste PC | **Não feito**: exige administrador |
@@ -1173,16 +1210,18 @@ Em ordem de importância para a avaliação:
    Não há E/S assíncrona nem DMA.
 7. **Não implementado**: descompressão LZNT1, leitura de diretórios e arquivos
    de ext4 (só o superbloco é lido, e por isso a imagem do Raspberry Pi não
-   monta no Linux; os arquivos de firmware dela são stubs), exFAT, busca de
-   bytes, edição por caminho de arquivo. A interface `SistemaDeArquivos::escrever` existe e é testada em
-   FAT32 e NTFS, mas nenhum comando a expõe.
+   monta no Linux; os arquivos de firmware dela são stubs) e exFAT. A gravação
+   num arquivo pelo caminho (`gravar`, desde 01/12) é **no lugar**: não cresce o
+   arquivo nem aloca cluster.
 8. **Código que só os testes exercitam**: `FilaLimitada` (produtor/consumidor)
    e `TravaDeGiro` (test-and-set).
 9. **Tópicos da ementa sem contrapartida observável** num programa em modo
    usuário que lê setores: histórico e hardware (UCP, barramento, pipelining),
    troca de mensagens, jantar dos filósofos, escalonamento de tempo real e de
    multiprocessadores, overlay, partições estáticas e dinâmicas de memória,
-   ACL do NTFS, HPFS, RTOS e Linux embarcado (`docs/ARQUITETURA.md` §7).
+   HPFS, RTOS e Linux embarcado (`docs/ARQUITETURA.md` §7). A ACL ganhou
+   contrapartida em 01/12 (a pasta protegida do registro de desfazer), mas a
+   ACL dos arquivos do NTFS continua não decodificada.
 10. **Extensões declaradas** na base didática: escalonamento de disco, RAID,
     seek e latência, algoritmo ótimo, GPT, alinhamento, UEFI, wear leveling,
     PARTUUID e superbloco ext4.

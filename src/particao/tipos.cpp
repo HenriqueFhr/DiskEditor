@@ -43,8 +43,18 @@ const char* nomeDoPalpite(PalpiteDeSistemaDeArquivos p) {
         case PalpiteDeSistemaDeArquivos::Ext2Ext3Ext4:  return "ext2/ext3/ext4";
         case PalpiteDeSistemaDeArquivos::LinuxSwap:     return "Linux swap";
         case PalpiteDeSistemaDeArquivos::SemFormatacao: return "sem formatacao";
+        case PalpiteDeSistemaDeArquivos::BitLocker:     return "BitLocker (cifrado)";
     }
     return "desconhecido";
+}
+
+std::string explicacaoDoBitLocker() {
+    return "o volume esta cifrado com BitLocker (o setor de boot se anuncia como "
+           "'-FVE-FS-' ou traz o GUID do BitLocker). Os setores existem e podem ser "
+           "lidos em hexadecimal, mas o conteudo - FAT, MFT, diretorios, arquivos - "
+           "so e legivel depois de decifrado com a chave, que este programa nao tem. "
+           "E criptografia em nivel de VOLUME, abaixo do sistema de arquivos; o EFS "
+           "do NTFS, que o programa detecta por arquivo, e em nivel de ARQUIVO";
 }
 
 namespace {
