@@ -38,19 +38,22 @@ param(
     [switch]$SemDiscoReal,
     [switch]$Manter,
     # SHA-256 so da regiao editada (16 setores), em vez do disco inteiro.
-    [switch]$Rapido
+    [switch]$Rapido,
+    # Nome do log (na raiz do projeto); permite rodar VHD e pendrive em
+    # sequencia sem um sobrescrever o outro.
+    [string]$NomeDoLog = 'teste-alvo-fisico'
 )
 
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $cli = Join-Path $raiz 'build\disco-cli.exe'
-$log = Join-Path $raiz 'teste-alvo-fisico.log'
+$log = Join-Path $raiz "$NomeDoLog.log"
 $trabalho = Join-Path $env:TEMP ('diskeditor-fisico-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force $trabalho | Out-Null
 '' | Set-Content -Encoding utf8 $log
 # O diario de operacoes desta execucao fica ao lado do log, e nao no diario
 # geral do usuario: e parte da evidencia do teste.
-$env:DISKEDITOR_DIARIO = Join-Path $raiz 'teste-alvo-fisico.diario.log'
+$env:DISKEDITOR_DIARIO = Join-Path $raiz "$NomeDoLog.diario.log"
 Remove-Item $env:DISKEDITOR_DIARIO -ErrorAction SilentlyContinue
 
 function Registrar([string]$texto) {
@@ -109,7 +112,10 @@ function HashDoDisco([int]$numero) {
     }
     try {
         while ($lidos -lt $tamanho) {
-            $pedir = [int][Math]::Min($buffer.Length, $tamanho - $lidos)
+            # Os dois lados em 64 bits: com ($buffer.Length) inteiro, o
+            # PowerShell escolhia Min(int, int) e falhava ao converter o resto
+            # de um disco acima de 2 GiB (achado no pendrive de 3,84 GiB).
+            $pedir = [int][Math]::Min([int64]$buffer.Length, [int64]($tamanho - $lidos))
             $n = $fluxo.Read($buffer, 0, $pedir)
             if ($n -le 0) { break }
             [void]$sha.TransformBlock($buffer, 0, $n, $null, 0)
@@ -186,23 +192,32 @@ if ($Disco -lt 0) {
         try { Dismount-DiskImage -ImagePath $Vhd -ErrorAction SilentlyContinue | Out-Null } catch {}
         Remove-Item $Vhd -Force
     }
+    # O diskpart so cria e anexa o VHD. Particionar e formatar vai pelos
+    # cmdlets, ESPERANDO o volume existir antes de formatar: um `format` logo
+    # depois do `create partition` falhava com "There is no volume selected"
+    # quando o volume demorava a chegar (achado no pendrive, 01/12/2026).
     $roteiro = Join-Path $trabalho 'criar.txt'
     @(
         "create vdisk file=`"$Vhd`" maximum=$TamanhoMB type=fixed",
         "select vdisk file=`"$Vhd`"",
-        'attach vdisk',
-        'convert mbr',
-        'create partition primary',
-        'format fs=fat32 quick label=DISKEDTEST',
-        'assign'
+        'attach vdisk'
     ) | Set-Content -Encoding ascii $roteiro
     Registrar "`n== 1. criando o VHD ($TamanhoMB MiB) com diskpart"
     diskpart /s $roteiro | ForEach-Object { Registrar $_ }
     $criouVhd = $true
     Start-Sleep -Seconds 2
     $Disco = (Get-DiskImage -ImagePath $Vhd | Get-Disk).Number
+    if ($Disco -eq $sistema) { throw "o VHD apareceu como o disco do sistema?! Recusado." }
+    Initialize-Disk -Number $Disco -PartitionStyle MBR
+    $novo = New-Partition -DiskNumber $Disco -UseMaximumSize -AssignDriveLetter
+    for ($i = 0; $i -lt 30 -and -not (Get-Volume -Partition $novo -ErrorAction SilentlyContinue); $i++) {
+        Start-Sleep -Milliseconds 500
+    }
+    Format-Volume -Partition $novo -FileSystem FAT32 -NewFileSystemLabel 'DISKEDTEST' -Confirm:$false |
+        Out-Null
+    Start-Sleep -Seconds 1
     $letra = (Get-Partition -DiskNumber $Disco | Where-Object DriveLetter).DriveLetter
-    Registrar "VHD anexado como PhysicalDrive$Disco, volume ${letra}:"
+    Registrar "VHD anexado como PhysicalDrive$Disco, formatado em FAT32 pelo Windows, volume ${letra}:"
 
     GravarArquivosDeTeste $letra
     Registrar 'arquivos gravados; tirando a letra e pondo o disco offline'

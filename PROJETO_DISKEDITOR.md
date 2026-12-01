@@ -5,6 +5,19 @@ Universidade Regional de Blumenau — FURB
 Prof. Danton Cavalcanti Franco Junior
 Versão de 31/10/2026 (revisão da versão de 29/10, conferida contra o código)
 
+> **Estado em 01/12/2026.** Este documento é o retrato de 31/10 e foi mantido
+> assim. Os "Faltam" da seção de etapas foram feitos:
+>
+> - leitura da GPT, da partição EFI e do `C:` reais;
+> - edição de arquivo pelo caminho (`gravar`);
+> - testes de escrita em pendrive e em VHD, com o SHA-256 do disco inteiro de
+>   volta ao original;
+> - relatório final e roteiros de apresentação.
+>
+> Hoje são 435 casos em 22 executáveis, 30 comandos e 14 painéis. O estado
+> atual está em `docs/RELATORIO_FINAL.md` (seção 5.4), `docs/GUIA_DO_PROJETO.md`
+> e `docs/RETOMAR.md`, e os logs dos testes em hardware em `docs/evidencias/`.
+
 ---
 
 ## 1. Resumo

@@ -423,6 +423,17 @@ número `PhysicalDriveN`, a restauração é recusada com `EscritaNegada`, salvo
 com `--forcar`. O teste de ponta a ponta é: SHA-256 da imagem
 antes de editar = SHA-256 depois de desfazer.
 
+**No disco físico**, o passo 1 do fluxo (abrir com escrita) faz mais uma coisa,
+dentro de `DiscoFisicoWindows` (`src/dispositivo/disco_fisico_windows.cpp`). O
+Windows nega escrita crua em setores de um volume montado, então a camada 1
+procura os volumes que ficam naquele disco, **trava** cada um
+(`FSCTL_LOCK_VOLUME`) e o **desmonta** (`FSCTL_DISMOUNT_VOLUME`). A trava fica
+com o processo enquanto o disco estiver aberto. Se um volume estiver em uso, a
+abertura é recusada com a explicação. Esse caminho foi descoberto no primeiro
+teste em hardware real (01/12/2026): sem ele, nenhuma escrita em pendrive
+formatado funcionava. Com ele, o mesmo fluxo de `editar` → `desfazer` devolveu
+o SHA-256 do pendrive inteiro (3,84 GiB) e o de um VHD idênticos ao original.
+
 ---
 
 ## 7. Fluxo 4 — a interface gráfica
@@ -443,6 +454,18 @@ seu `desenhar(Sessao&)` chamado.
 Os 14 painéis: navegação, partições, hexadecimal, mapa de clusters, clusters
 de um arquivo, dispositivo, cache, escalonador de E/S, escalonador de CPU,
 tarefas, travas, desfazer, vetor de eventos e ajuda.
+
+**A escrita pela GUI** segue o mesmo caminho da CLI. O botão "gravar no disco"
+do painel hexadecimal pega a trava da `Sessao`, lê o setor pela pilha, altera
+os bytes e chama `escreverSetores` no `topo`. A gravação passa, portanto, pelo
+mesmo `RegistroDeDesfazer`, com as mesmas faixas protegidas e o mesmo arquivo
+de registro da CLI. Uma recusa vira a mensagem "GRAVACAO RECUSADA - nada foi
+escrito no disco". O "restaurar" do modal de desfazer chama
+`RegistroDeDesfazer::desfazer(id)` depois de conferir o disco contra o
+"depois". Como a GUI precisa estar elevada para abrir um disco físico, e o
+Windows não deixa automatizar cliques numa janela elevada, esse caminho foi
+testado no pendrive por `tests/gui/teste_gui_disco_fisico.cpp`. O teste
+compila a mesma `Sessao` e chama o mesmo código de cada botão.
 
 ---
 

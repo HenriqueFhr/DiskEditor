@@ -171,6 +171,15 @@ if(TARGET disco-cli)
     add_test(NAME teste_cli COMMAND teste_cli $<TARGET_FILE:disco-cli>)
 endif()
 
+# A Sessao da GUI escrevendo num disco FISICO (sem a interface: o Windows nao
+# deixa automatizar cliques numa janela elevada). Exige administrador e um
+# disco de teste, e por isso NAO entra no ctest: roda pelo
+# scripts/teste-gui-disco-fisico.ps1.
+add_executable(teste_gui_disco_fisico
+    "${CMAKE_SOURCE_DIR}/tests/gui/teste_gui_disco_fisico.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/sessao.cpp")
+target_link_libraries(teste_gui_disco_fisico PRIVATE disco)
+
 # ---------------------------------------------------------------------------
 message(STATUS "DiskEditor ${PROJECT_VERSION}")
 message(STATUS "  compilador ...... ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")

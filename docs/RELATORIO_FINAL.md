@@ -16,6 +16,12 @@ Autor: Henrique Fuhrmann · Prof. Danton Cavalcanti Franco Junior
 > Raspberry Pi foram **repetidos** no build de `b2ba751`, com o mesmo
 > resultado; as saídas de `eventos` são do build de `7dc4fee`. Os blocos marcados **PENDENTE** descrevem o que ainda vai entrar e
 > **não** estão no `master`.
+>
+> **Atualizado em 01/12/2026** com as pendências P1 a P4 (`docs/PENDENCIAS.md`), os
+> comandos `hash`, `buscar` e `gravar`, o painel do vetor de eventos e o teste em
+> hardware real: pendrive em seis formatos, VHD, disco do sistema e a GUI
+> escrevendo no pendrive (seções 4.7 e 5.4). As saídas desses testes estão em
+> `docs/evidencias/`.
 
 ---
 
@@ -644,11 +650,32 @@ disco-cli dono demo.img 49 --particao=1
 disco-cli volume demo.img --particao=1
 ```
 
-**Testes.** `teste_mbr` (15), `teste_gpt` (23), `teste_fat32` (27),
-`teste_ntfs` (44), `teste_desfazer` (32).
+**Testes.** `teste_mbr` (18), `teste_gpt` (24), `teste_fat32` (27),
+`teste_ntfs` (44), `teste_desfazer` (38), `teste_busca` (12).
 
-**Ressalva.** NTFS e GPT só foram lidos sobre estruturas **fabricadas pelo
-próprio projeto** (seção 5.2). Nenhum volume NTFS real foi lido.
+**Busca e gravação pelo caminho (01/12).** `buscar` procura bytes ou texto
+(ASCII ou UTF-16LE) **nos setores**, sem montar nada. Assim acha também o que
+o sistema de arquivos não mostra: texto de arquivo apagado em cluster livre, ou
+o resto de um arquivo antigo no slack. Com `--particao`, cada achado responde à
+pergunta inversa: de qual arquivo é o setor, se ele está livre ou se pertence a
+uma estrutura (FAT, MFT, diretório). `gravar` escreve num arquivo pelo caminho
+(`\PASTA\NOTAS.TXT`), no lugar. O sistema de arquivos traduz o offset do
+arquivo em clusters e LBAs, e a escrita desce pela mesma pilha e pelo mesmo
+journal do `editar`.
+
+```
+disco-cli buscar \\.\PhysicalDrive1 --texto=CONFIDENCIAL --particao=1 --max=1
+#1  LBA 16560, byte 8 do setor
+    cluster 8: LIVRE - o dado esta num cluster que o sistema de arquivos nao usa (resto de arquivo apagado?)
+```
+
+(pendrive formatado pelo Windows em FAT32, com o `SEGREDO.TXT` gravado e
+apagado; 01/12/2026)
+
+**Ressalva.** Até 10/11, NTFS e GPT só tinham sido lidos sobre estruturas
+**fabricadas pelo próprio projeto** (seção 5.2). Desde 01/12/2026 foram lidos
+também volumes criados pelo Windows: o pendrive em NTFS e FAT32, sobre MBR e
+GPT, e o disco do sistema (GPT, EFI e `C:`).
 
 ### 3.5 Unidade 5 — Gerência de dispositivos
 
@@ -692,8 +719,9 @@ disco-cli bench demo.img --particao=1 --escalonador=todas
 
 **O que não está.** A leitura do disco físico é **síncrona**: `ReadFile` sem
 `OVERLAPPED`, num laço que insiste até completar. Não há E/S assíncrona nem
-DMA no programa. A leitura de setores do disco físico **nunca** foi feita com
-elevação (seção 5.4).
+DMA no programa. Desde 01/12/2026 a leitura e a escrita no disco físico foram
+feitas com elevação, num pendrive e num VHD, e o disco do sistema foi lido
+(seção 5.4).
 
 ### 3.6 Unidade 6 — Sistemas embarcados
 
@@ -888,7 +916,8 @@ dispositivo (`IOCTL_STORAGE_GET_DEVICE_NUMBER`), e não o texto do caminho:
 antes, grafias como `//./PhysicalDrive0`, o nome em minúsculas ou `\\.\C:`
 passavam pela comparação de texto.
 Além disso, o próprio Windows bloqueia a escrita direta em setores de um
-volume montado, mesmo com administrador.
+volume montado, mesmo com administrador. Para escrever num pendrive, o
+programa trava e desmonta os volumes dele (seção 4.7).
 
 ### 4.3 Faixas vitais
 
@@ -1053,7 +1082,61 @@ escritas, desfazer e erros, nunca o conteúdo de setor). O que foi feito, os
 28 casos de teste novos e o que **não** foi conferido (um volume BitLocker
 real, a pasta protegida com dono Administradores de verdade) estão em
 `docs/PENDENCIAS.md`. O modal "confirmar desfazer" da GUI foi conferido na
-tela em 01/12.
+tela em 01/12. A pasta protegida com dono Administradores de verdade foi
+conferida depois, no teste em hardware (seção 4.7).
+
+### 4.7 Escrita em disco físico: o que só o hardware mostrou (01/12)
+
+Até 01/12, toda escrita tinha sido feita em `.img`. O primeiro teste num
+pendrive real (Kingston DataTraveler, 3,84 GiB, formatado pelo próprio
+Windows) achou defeitos que nenhum teste sobre imagem podia achar. Todos foram
+corrigidos, cada um com um caso de teste:
+
+1. **O Windows nega escrita crua em setores de um volume montado** (desde o
+   Vista) e, num volume posto offline, responde `ERROR_NOT_READY`. A camada 1
+   passou a fazer o que fazem as ferramentas de gravação de imagem: ao abrir
+   um disco para escrita, `travarVolumesDoDisco` enumera os volumes daquele
+   disco (`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`), trava cada um
+   (`FSCTL_LOCK_VOLUME`, com algumas tentativas, porque Explorer e antivírus
+   abrem o volume por instantes) e o desmonta (`FSCTL_DISMOUNT_VOLUME`). A
+   trava fica com o processo enquanto o disco estiver aberto: é exclusão
+   mútua entre o editor e o sistema de arquivos do Windows sobre o mesmo
+   recurso. Se um volume estiver em uso e não puder ser travado, a abertura é
+   recusada com a explicação.
+2. **O setor de boot de um superfloppy era lido como MBR.** Um pendrive
+   formatado sem tabela de partições começa direto no setor de boot do
+   volume, que também termina em `55 AA`. O texto de boot nos bytes 446-509
+   virava uma "partição" de 913 GiB, e, com o disco tido como particionado, a
+   FAT ficava sem proteção. O leitor do MBR passou a reconhecer o setor de
+   boot de volume (BPB válido e entradas de partição impossíveis).
+3. **Sem `--particao`, as estruturas do volume não entravam na proteção**, na
+   CLI e na GUI.
+4. **O MBR protetor com 0xFFFFFFFF setores**, que a UEFI permite e o Windows
+   grava, saía como erro.
+5. **O nome de partição GPT gravado em ASCII** pelo fabricante, num campo que
+   é UTF-16LE, saía ilegível.
+6. **exFAT e FAT16** davam erro técnico de BPB. Agora o programa diz o que são
+   e por que não monta.
+
+**A GUI escrevendo no disco físico.** A GUI precisa rodar como administrador
+para abrir um disco, e o Windows (UIPI, *User Interface Privilege Isolation*)
+não deixa um processo sem elevação mandar cliques para uma janela elevada: a
+automação por cliques é impossível por desenho. O teste
+`tests/gui/teste_gui_disco_fisico.cpp` compila a **mesma** classe `Sessao` da
+GUI e executa, em cada passo, o mesmo código que o botão executa. A parte
+visual (botões e modais de confirmação) foi conferida na tela sobre `.img`. No
+pendrive, deu 14 de 14 verificações:
+
+- abrir com "liberar escrita";
+- montar a partição;
+- "gravar no disco" 1 byte, que vira uma anotação verificada;
+- "gravar no disco" na FAT1 e no setor 0, ambos recusados;
+- o modal de desfazer vendo o disco igual ao "depois";
+- "restaurar", com o setor de volta byte a byte;
+- o disco do sistema aberto só para leitura mesmo pedindo escrita.
+
+A CLI conferiu de fora o SHA-256 da região e o registro de desfazer, que é o
+mesmo arquivo para as duas interfaces.
 
 ---
 
@@ -1067,7 +1150,8 @@ o `ctest` observa. O arquivo temporário de cada teste leva o PID no nome, para
 `ctest -j` não misturar arquivos. Todo `tests/teste_*.cpp` vira um executável
 de teste automaticamente.
 
-Contagem conferida em 10/11, no commit `7dc4fee`, rodando cada executável:
+Contagem conferida em 01/12/2026, rodando cada executável (em 10/11, no commit
+`7dc4fee`, eram 360 casos em 17 executáveis):
 
 | Executável | Casos | Módulo |
 |---|---:|---|
@@ -1079,16 +1163,24 @@ Contagem conferida em 10/11, no commit `7dc4fee`, rodando cada executável:
 | `teste_eventos` | 40 | vetor de eventos: exceção × interrupção, máscara, prioridade, escrita interrompível |
 | `teste_cache` | 14 | seis políticas de substituição, ETP, métricas |
 | `teste_escalonador` | 12 | escalonamento de E/S |
-| `teste_desfazer` | 35 | journal, faixas protegidas, write-ahead, conferência antes de desfazer |
-| `teste_mbr` | 15 | MBR e cadeia estendida |
-| `teste_gpt` | 23 | dois CRC32, cópia de segurança |
+| `teste_desfazer` | 38 | journal, faixas protegidas, write-ahead, gravação atômica, bloqueio, conferência antes de desfazer |
+| `teste_pasta_protegida` | 13 | dono, DACL e junction da pasta do registro de disco físico |
+| `teste_cripto` | 11 | SHA-256 (vetores do NIST) e detecção de BitLocker |
+| `teste_diario` | 6 | diário de operações, sem conteúdo de setor |
+| `teste_busca` | 12 | busca de bytes: fronteira entre blocos, sobrepostas, UTF-16, faixa |
+| `teste_mbr` | 18 | MBR, cadeia estendida, superfloppy, MBR protetor |
+| `teste_gpt` | 24 | dois CRC32, cópia de segurança, nome em ASCII |
 | `teste_fat32` | 27 | FAT32 e a fábrica de imagem |
 | `teste_ntfs` | 44 | fixup, MFT, atributos, data runs, `$I30`, `$Bitmap` |
 | `teste_ext4` | 15 | superbloco ext2/3/4, contra um superbloco real do `mke2fs` |
 | `teste_rpi` | 14 | imagem do cartão SD do Raspberry Pi, lida pelos leitores do projeto |
 | `teste_seguranca` | 10 | os defeitos da revisão "a imagem é maliciosa" (seção 4.5) |
 | `teste_fuzz` | 3 | imagens-base íntegras; 3000 imagens mutadas; mutações desfeitas |
-| **Total** | **360** | `ctest`: 17 de 17 passaram |
+| `teste_cli` | 26 | o executável `disco-cli` de fora: códigos de saída, SHA-256, diário, `buscar`, `gravar` |
+| **Total** | **435** | `ctest`: 22 de 22 passaram |
+
+Fora do `ctest` fica `tests/gui/teste_gui_disco_fisico.cpp` (seção 4.7), que
+exige administrador e um disco de teste.
 
 O `teste_fuzz` conta 3 casos `PROVA`, mas o do meio percorre 3000 imagens
 mutadas; ele não foi contado como 3000.
@@ -1111,8 +1203,11 @@ campo. Corrupções também são fabricadas: CRC errado, cópia da GPT divergent
 cadeia estendida circular, MBR híbrido, LFN órfão, escrita rasgada no fixup.
 
 **O risco que sobra**: escritor e leitor podem compartilhar o **mesmo**
-mal-entendido da especificação. Por isso falta ler um volume formatado por um
-produtor independente (seção 5.4).
+mal-entendido da especificação. Por isso era preciso ler um volume formatado
+por um produtor independente. Isso foi feito em 01/12/2026: o Windows formatou
+o pendrive e um VHD, e o leitor do projeto leu FAT32 e NTFS, sobre MBR e GPT
+(seção 5.4). Dois casos de layout real que as fábricas não produziam viraram
+defeitos corrigidos: o superfloppy e o nome GPT em ASCII (seção 4.7).
 
 ### 5.3 Teste de mutação
 
@@ -1171,30 +1266,29 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 | Journal da GUI gravado em arquivo | **Verificado na tela** (10/11): editar e gravar pela GUI, fechar, reabrir, "desfazer a última", SHA-256 original |
 | NTFS e GPT | **Verificados em volumes criados pelo Windows** (01/12/2026): o pendrive formatado em NTFS/FAT32 sobre MBR e GPT, e o disco do sistema |
 | Ler a GPT, a partição EFI e o `C:` deste PC | **Verificado** (01/12/2026, somente leitura): GPT com os dois CRC32 conferindo, 6 partições, EFI (FAT32) e `C:` (NTFS, 216,77 GiB) montados e listados |
-| Escrever em pendrive ou VHD | **Verificado em pendrive real** (01/12/2026, Kingston DataTraveler 3,84 GiB, formatado pelo próprio Windows): FAT32 e NTFS, em MBR e em GPT - leitura, busca, recusas (setor 0, setor de boot, FAT1), editar → desfazer com SHA-256 idêntico, registro de desfazer com dono Administradores; exFAT e FAT16 reconhecidos e recusados com explicação. Evidência em `docs/evidencias/`. VHD não testado |
+| Escrever em pendrive | **Verificado em pendrive real** (01/12/2026, Kingston DataTraveler 3,84 GiB, formatado pelo próprio Windows): FAT32 e NTFS, em MBR e em GPT - leitura, busca, recusas (setor 0, setor de boot, FAT1), editar → desfazer com SHA-256 idêntico, registro de desfazer com dono Administradores; exFAT e FAT16 reconhecidos e recusados com explicação |
+| Escrever num VHD | **Verificado** (01/12/2026): VHD de 256 MiB criado e formatado em FAT32 pelo Windows; recusas e editar → desfazer com o SHA-256 do **disco inteiro** idêntico (`A273D597…DBA3E5`), igual pelo `hash` e pelo `Get-FileHash` |
+| SHA-256 do pendrive inteiro antes e depois do desfazer | **Verificado** (01/12/2026): os 3,84 GiB, `5708BC9A…43880370` original = desfeito, PowerShell e `hash` concordando |
+| A GUI escrevendo no disco físico | **Verificado** (01/12/2026), pela `Sessao` da GUI, sem cliques (seção 4.7): 14 de 14, conferido de fora pela CLI. Os botões e modais na tela foram conferidos sobre `.img` |
 
-> **Teste em alvo físico: FEITO em 01/12/2026, num pendrive** (o VHD não foi
-> usado). Além do roteiro abaixo, `scripts/teste-formatos.ps1` formatou o
-> pendrive pelo Windows em FAT32 e NTFS (MBR e GPT), exFAT e FAT16: 52 de 52
-> conferências OK; o `teste-alvo-fisico.ps1 -Rapido` deu 17 de 17, e leu o
-> disco do sistema. O hardware real achou quatro defeitos, todos corrigidos
-> com teste: (1) escrita crua em volume montado é negada pelo Windows - o
-> programa passou a travar e desmontar o volume (FSCTL_LOCK_VOLUME); (2) o
-> setor de boot de um superfloppy do Windows era lido como MBR ("partição" de
-> 913 GiB) e a FAT ficava sem proteção; (3) o MBR protetor com 0xFFFFFFFF
-> setores saía como erro; (4) o nome de partição GPT gravado em ASCII pelo
-> fabricante saía ilegível. Logs em `docs/evidencias/`. O roteiro original:
-> o script `scripts/teste-alvo-fisico.ps1`
-> (commit `2951ec9`) > exige uma janela de administrador e faz, nesta ordem: cria um VHD de 256 MiB
-> particionado e formatado em FAT32 **pelo próprio Windows** (um produtor
-> independente das fábricas do projeto, o que responde ao risco da seção 5.2);
-> grava arquivos com nome longo, apagado e fragmentado; põe o disco offline;
-> lê o VHD com o `disco-cli`; confere as recusas (sem `--escrita`, tabela de
-> partições, setor de boot da FAT32, disco do sistema); faz o ciclo editar →
-> desfazer com SHA-256 do disco inteiro; e por fim lê o disco do sistema em
-> somente leitura (GPT, EFI, `C:`). Com `-Disco N`, faz o mesmo num pendrive.
-> Quando for executado, esta tabela deve receber o resultado de cada passo,
-> com a saída real do `teste-alvo-fisico.log`.
+> **Teste em alvo físico: FEITO em 01/12/2026**, num pendrive, num VHD e no
+> disco do sistema (somente leitura). Os scripts ficam em `scripts/` e exigem
+> uma janela de administrador:
+>
+> | Script | O que faz | Resultado |
+> |---|---|---|
+> | `teste-formatos.ps1` | formata o pendrive pelo Windows em FAT32 e NTFS (MBR e GPT), exFAT e FAT16, e roda leitura, busca, recusas e editar → desfazer em cada formato | 52/52 |
+> | `teste-alvo-fisico.ps1 -Disco 1 -Rapido` | o roteiro completo no pendrive, com o SHA-256 da região editada, e a leitura do disco do sistema | 17/17 |
+> | `teste-alvo-fisico.ps1 -Disco 1` | o mesmo, com o SHA-256 do pendrive inteiro | 0 falhas |
+> | `teste-alvo-fisico.ps1` (sem `-Disco`) | cria um VHD de 256 MiB, formata em FAT32 pelo Windows, roda o roteiro com o SHA-256 do disco inteiro e apaga o VHD | 0 falhas |
+> | `teste-gui-disco-fisico.ps1 -Disco 1 -Modelo Kingston` | a GUI (`Sessao`) gravando e desfazendo no pendrive, conferida pela CLI | 14/14 |
+> | `formatar-pendrive.ps1 -Formato <f>` | deixa o pendrive num de seis formatos, com os arquivos de demonstração | NTFS/GPT e FAT32/MBR conferidos |
+>
+> Os scripts que apagam o pendrive recusam disco que não seja USB, que seja o
+> disco do sistema ou cujo modelo não contenha o nome dado. O VHD e o pendrive
+> foram formatados **pelo próprio Windows**, um produtor independente das
+> fábricas do projeto, o que responde ao risco da seção 5.2. Os defeitos que só
+> o hardware mostrou estão na seção 4.7. Logs em `docs/evidencias/`.
 
 ---
 
@@ -1202,12 +1296,14 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 
 Em ordem de importância para a avaliação:
 
-1. **Alvo físico: um pendrive e o disco do sistema, e não um VHD.** Desde
+1. **Alvo físico: um pendrive e um VHD, e o disco do sistema só lido.** Desde
    01/12/2026 a escrita foi verificada num pendrive real, formatado pelo
-   Windows em FAT32 e NTFS sobre MBR e GPT, e o disco do sistema foi lido em
-   somente leitura (seção 5.4). Não foram testados: VHD, pendrive arrancado
-   durante a escrita (só simulado) e o SHA-256 do pendrive inteiro (o teste
-   conferiu o da região editada).
+   Windows em FAT32 e NTFS sobre MBR e GPT, e num VHD. O SHA-256 do disco
+   inteiro voltou idêntico depois do desfazer nos dois casos, e o disco do
+   sistema foi lido em somente leitura (seção 5.4). Arrancar o pendrive
+   durante uma escrita continua só simulado, por injeção. A GUI no disco
+   físico foi testada pela `Sessao`, sem cliques: o Windows não deixa
+   automatizar uma janela elevada (seção 4.7).
 2. **Fábrica e leitor do mesmo autor - agora só em parte.** NTFS, FAT32 e
    GPT foram conferidos contra volumes criados pelo Windows (01/12/2026). A
    FAT32 da imagem do Raspberry Pi continua lida só sobre a fábrica do
@@ -1259,9 +1355,12 @@ A imagem do cartão SD do Raspberry Pi leva a unidade 6 para um embarcado
 concreto sem exigir hardware, com o layout do gerador oficial e o superbloco
 ext4 conferido contra as ferramentas reais do Linux.
 
-O trabalho também registra o que **não** foi feito: a escrita e a leitura em
-alvo físico, a validação da FAT32 e do NTFS contra um produtor independente e
-as limitações da analogia de interrupção em modo usuário. A revisão de segurança mostrou que a regra "estrutura inválida não
+O trabalho também registra o que **não** foi feito, como a remoção física do
+pendrive durante uma escrita, que ficou só simulada, e as limitações da
+analogia de interrupção em modo usuário. A escrita e a leitura em alvo físico e
+a validação da FAT32 e do NTFS contra volumes criados pelo Windows, que faltavam
+no rascunho de 10/11, foram feitas em 01/12, e o hardware real achou seis
+defeitos que nenhum teste sobre imagem mostrava (seção 4.7). A revisão de segurança mostrou que a regra "estrutura inválida não
 lança, relata" não estava garantida só por estar escrita: nove defeitos
 reais, cada um agora com um caso de teste. O que falta verificar está marcado
 na seção 5.4.

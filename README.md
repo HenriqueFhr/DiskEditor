@@ -99,8 +99,16 @@ clusters, um com **nome longo**, um **apagado**, e subdiretórios em dois nívei
 |---|---|
 | `criar-imagem <saida> [--tamanho=MiB]` | Gera uma imagem FAT32 válida byte a byte. |
 | `editar <alvo> <lba> <offset> <hex>` | Edita bytes de um setor. **Exige `--escrita`.** |
-| `desfazer <alvo> [--tudo\|--id=N]` | Desfaz uma escrita, restaurando os bytes originais. |
-| `registro <alvo>` | Lista as anotações do registro de desfazer. |
+| `gravar <alvo> <caminho> --texto=...` | Grava num arquivo pelo caminho, no lugar, pelo mesmo journal do `editar`. **Exige `--escrita`.** |
+| `desfazer <alvo> [--tudo\|--id=N]` | Desfaz uma escrita, restaurando os bytes originais, com confirmação. |
+| `registro <alvo>` | Lista as anotações do registro de desfazer e o estado atual de cada uma. |
+
+### Busca e prova
+
+| Comando | O que faz |
+|---|---|
+| `buscar <alvo> <hex> \| --texto=...` | Procura bytes ou texto (ASCII ou UTF-16) nos setores; com `--particao`, diz de quem é cada achado, inclusive "livre" (resto de arquivo apagado). |
+| `hash <alvo> [--particao=N] [--lba=N] [-n N]` | SHA-256 do alvo, de uma partição ou de uma faixa, lido do meio físico. |
 
 ### Conceitos da disciplina, medidos
 
@@ -110,6 +118,9 @@ clusters, um com **nome longo**, um **apagado**, e subdiretórios em dois nívei
 | `tarefas <alvo> [--comparar]` | Varredura real com PCB, estados, transições e ocupação do pool; `--comparar` roda o mesmo trabalho em monotarefa e multitarefa. |
 | `travas [--prevencao] [--grafo]` | Provoca um impasse real, mostra o grafo de alocação e as quatro condições de Coffman, e corrige. Com `--prevencao`, o impasse não ocorre. |
 | `banqueiro` | Tabela P/T/M, estados seguro e não seguro, e a sequência segura. |
+| `cpu [--comparar]` | Escalonamento de processos: Gantt e métricas das políticas do slide 10. |
+| `eventos [--demonstrar]` | Vetor de tratadores de eventos: exceção × interrupção, máscara, prioridade, escrita interrompível. |
+| `imagem-rpi`, `superbloco` | O layout do cartão SD do Raspberry Pi e o superbloco ext4. |
 | `didatico [id] [--unidade=N]` | Liga cada conceito dos slides à estrutura real e ao comando que o demonstra. |
 
 Opções aceitas por todos os comandos: `--escrita`, `--particao=N`, `--cache=N`,
@@ -135,16 +146,36 @@ As regras são aplicadas pela camada de dispositivo, não pela interface:
 
 1. **Somente leitura por padrão** — a escrita exige `--escrita`.
 2. **O disco do sistema é sempre somente leitura**, mesmo que a escrita seja
-   pedida. O programa recusa antes de abrir.
+   pedida. O programa recusa pela identidade do disco, não pelo nome.
 3. **Faixas vitais protegidas** — tabela de partições, FAT, MFT, `$Bitmap` e
-   setor de boot. A escrita nelas é recusada pela camada 1.
-4. **Registro de desfazer** — o conteúdo anterior é guardado antes de gravar, em
-   arquivo, ao lado do alvo. É a mesma técnica de *journaling* que o programa
-   inspeciona no `$LogFile`.
+   setor de boot. A escrita nelas é recusada pela camada 1, antes de qualquer
+   byte chegar ao disco.
+4. **Registro de desfazer** — o conteúdo anterior é guardado em arquivo
+   **antes** de gravar (write-ahead). Para uma imagem, ele fica ao lado do
+   alvo; para um disco físico, em `%ProgramData%\DiskEditor`, numa pasta que
+   só administradores acessam. É a mesma técnica de *journaling* que o
+   programa inspeciona no `$LogFile`.
 5. **Verificação após gravar** — o setor é relido e comparado.
+6. **Trava de volume** — para escrever num pendrive, os volumes dele são
+   travados e desmontados enquanto o disco estiver aberto, porque o Windows
+   nega escrita crua em volume montado.
 
-Verificado: criar imagem, editar, e `desfazer --tudo` devolve a imagem com
-**SHA-256 idêntico** ao original.
+Verificado: `editar` e `desfazer` devolvem o alvo com **SHA-256 idêntico** ao
+original, numa imagem, num VHD e num pendrive inteiro (3,84 GiB), formatado
+pelo Windows em FAT32 e NTFS, sobre MBR e GPT. Os logs ficam em
+`docs/evidencias/`.
+
+### Testes em hardware e demonstração (como administrador)
+
+| Script | O que faz |
+|---|---|
+| `scripts\teste-formatos.ps1 -Disco N -Modelo X` | formata o pendrive em seis formatos e testa cada um (**apaga o pendrive**) |
+| `scripts\teste-alvo-fisico.ps1 [-Disco N] [-Rapido]` | o roteiro completo num VHD (padrão) ou num pendrive |
+| `scripts\teste-gui-disco-fisico.ps1 -Disco N -Modelo X` | a GUI gravando e desfazendo no pendrive, conferida pela CLI |
+| `scripts\formatar-pendrive.ps1 -Disco N -Modelo X -Formato fat32-mbr` | deixa o pendrive num formato pré-definido, com arquivos de demonstração (**apaga o pendrive**) |
+
+Os scripts que apagam recusam disco que não seja USB, que seja o disco do
+sistema ou cujo modelo não contenha `-Modelo`.
 
 ## Estrutura
 
@@ -157,8 +188,11 @@ src/arquivos/      camada 3  FAT32, NTFS
 src/didatico/      base que liga conceito do slide ↔ estrutura real ↔ medida
 src/cli/           camada 4  linha de comando
 src/ui/            camada 4  interface gráfica
-tests/             240 casos de teste
-docs/              ARQUITETURA.md (o contrato) e ementa/ (os 17 slides mapeados)
+tests/             435 casos de teste em 22 executáveis (+ tests/gui/, fora do ctest)
+scripts/           testes em hardware real e preparação do pendrive
+docs/              ARQUITETURA.md (o contrato), RELATORIO_FINAL.md, GUIA_DO_PROJETO.md,
+                   ROTEIRO_APRESENTACAO.md (CLI), ROTEIRO_DEMONSTRACAO_GUI.md,
+                   PENDENCIAS.md, evidencias/ (logs) e ementa/ (os 17 slides mapeados)
 external/          única dependência externa (interface gráfica)
 ```
 
@@ -173,6 +207,8 @@ vínculo ao plano de ensino, está em
 .\compilar.ps1 -Testar
 ```
 
-240 casos, sem framework externo. As estruturas de disco são fabricadas byte a
-byte nos próprios testes — inclusive um volume NTFS mínimo mas válido, com
-*fixup* aplicado, já que o `C:` exige administrador e não serve de alvo de teste.
+435 casos em 22 executáveis, sem framework externo. As estruturas de disco são
+fabricadas byte a byte nos próprios testes, inclusive um volume NTFS mínimo mas
+válido, com *fixup* aplicado. Um fuzzer muta 3000 imagens, e o `teste_cli`
+roda o próprio `disco-cli` de fora. Em 01/12/2026 o leitor foi conferido também
+contra volumes formatados pelo Windows (seção anterior).

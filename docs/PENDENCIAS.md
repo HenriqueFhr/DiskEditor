@@ -37,12 +37,21 @@ lugar público) **com** dados sensíveis dentro.
 
 **Levantado em:** constava desde 05/11 no `RETOMAR.md` e no relatório
 ("PENDENTE: teste em alvo físico"). **Resolvido em 01/12/2026** num pendrive
-real; o modo VHD do script não foi usado.
+real, num VHD e no disco do sistema (somente leitura), pela CLI e pela GUI.
 
-**Alvo:** Kingston DataTraveler 2.0, 3,84 GiB, USB (PhysicalDrive1); e o disco
-do sistema (PhysicalDrive0) em somente leitura. Logs completos em
-`docs/evidencias/2026-12-01-matriz-de-formatos.log` e
-`docs/evidencias/2026-12-01-teste-alvo-fisico-pendrive.log`.
+**Alvos:** Kingston DataTraveler 2.0, 3,84 GiB, USB (PhysicalDrive1); um VHD de
+256 MiB criado e formatado pelo Windows (PhysicalDrive2, apagado no fim); e o
+disco do sistema (PhysicalDrive0) em somente leitura. Logs completos em
+`docs/evidencias/`:
+
+| Log | O que registra |
+|---|---|
+| `2026-12-01-matriz-de-formatos.log` | os seis formatos (`teste-formatos.ps1`) |
+| `2026-12-01-teste-alvo-fisico-pendrive.log` | roteiro completo no pendrive, `-Rapido` |
+| `2026-12-01-teste-alvo-fisico-vhd.log` | roteiro completo no VHD, SHA-256 do disco inteiro |
+| `2026-12-01-teste-alvo-fisico-pendrive-sha-completo.log` | roteiro completo no pendrive, SHA-256 dos 3,84 GiB |
+| `2026-12-01-teste-gui-disco-fisico.log` | a GUI (classe `Sessao`) gravando e desfazendo no pendrive |
+| `2026-12-01-formatar-pendrive.log` | o `formatar-pendrive.ps1` em NTFS/GPT e FAT32/MBR, lido pela CLI |
 
 **Resultados:**
 
@@ -57,6 +66,9 @@ do sistema (PhysicalDrive0) em somente leitura. Logs completos em
 | FAT32 em MBR, roteiro completo (`-Rapido`) | 17/17 | inclui FAT1 recusada, disco do sistema recusado, registro com dono Administradores (S-1-5-32-544) e sem acesso para Usuários |
 | Disco do sistema (GPT) | leitura | os dois CRC32 conferem, 6 partições, EFI (FAT32) e `C:` (NTFS) montados e listados |
 | FAT32 superfloppy (sem tabela) | leitura | `volume`, `ls`, `cat`, `clusters`, `livres` OK no volume real; as recusas e o ciclo de escrita nesse layout ficaram só nos testes automatizados |
+| VHD de 256 MiB, FAT32 em MBR | 0 falhas | recusas (sem `--escrita`, setor 0, setor de boot, FAT1, disco do sistema); SHA-256 do **disco inteiro** `A273D597…DBA3E5` antes e depois do desfazer, igual pelo `hash` e pelo `Get-FileHash` |
+| Pendrive inteiro, FAT32 em MBR | 0 falhas | o mesmo roteiro com o SHA-256 dos **3,84 GiB**: `5708BC9A…43880370` original = desfeito, PowerShell e `hash` concordando |
+| GUI no pendrive (`teste_gui_disco_fisico`) | 14/14 | abrir com escrita, montar, "gravar no disco" (1 anotação verificada), FAT1 e setor 0 recusados, modal de desfazer + "restaurar", setor de volta byte a byte, disco do sistema aberto só para leitura; conferido de fora pela CLI (SHA-256 da região e `registro`) |
 
 **Defeitos que só o hardware revelou (corrigidos, cada um com teste):**
 
@@ -82,11 +94,32 @@ do sistema (PhysicalDrive0) em somente leitura. Logs completos em
 **Defeitos dos scripts (corrigidos):** a função `Cli` colidia com o alias
 `cli` do PowerShell (`Clear-Item`); `mountvol /p` deixava o volume offline; o
 `diskpart` formatava antes de o volume GPT existir; o `Clear-Disk` não devolve
-mídia removível a RAW (`Initialize-Disk` recusava).
+mídia removível a RAW (`Initialize-Disk` recusava). No modo VHD, o `diskpart`
+passou a só criar e anexar o disco; tabela, partição e formatação vão por
+cmdlets, esperando o volume existir. O SHA-256 do PowerShell quebrava acima de
+2 GiB: `[Math]::Min(int, int64)` escolhia a sobrecarga de 32 bits.
 
-**Não feito:** VHD; SHA-256 do pendrive inteiro (rodou com `-Rapido`, SHA da
-região editada - o modo completo existe e leva uns 15 minutos numa USB 2.0);
-arrancar o pendrive durante uma escrita (continua só simulado por injeção).
+**A GUI no disco físico.** A GUI precisa rodar como administrador para abrir
+o disco, e o Windows (UIPI) não deixa um processo sem elevação mandar cliques
+para uma janela elevada: a automação por cliques é impossível por desenho.
+Por isso `tests/gui/teste_gui_disco_fisico.cpp` compila a **mesma** `Sessao`
+da GUI (`src/ui/sessao.cpp`) e executa, em cada passo, o mesmo código que o
+botão executa. A parte visual (botões e modais) foi conferida na tela sobre
+`.img`. Não entra no `ctest`, porque exige administrador e um disco de teste:
+roda por `scripts/teste-gui-disco-fisico.ps1`.
+
+**Scripts para a demonstração:** `scripts/formatar-pendrive.ps1` formata o
+pendrive num de seis formatos pré-definidos (`fat32-mbr`, `fat32-gpt`,
+`ntfs-mbr`, `ntfs-gpt`, `exfat-mbr`, `fat16-mbr`), com as mesmas travas (USB,
+modelo, não ser o disco do sistema), e grava os arquivos de demonstração: nome
+longo, `SEGREDO.TXT` apagado e um `FRAGMENT.BIN` em 5 fragmentos. O alocador
+do Windows não reaproveita buracos, e o arquivo só fragmentou crescendo
+alternado com outro. O roteiro da interface está em
+`docs/ROTEIRO_DEMONSTRACAO_GUI.md`.
+
+**Não feito:** arrancar o pendrive durante uma escrita (continua só simulado
+por injeção); `formatar-pendrive.ps1` nos formatos exFAT e FAT16 (os mesmos
+passos passaram no `teste-formatos.ps1`).
 
 ---
 

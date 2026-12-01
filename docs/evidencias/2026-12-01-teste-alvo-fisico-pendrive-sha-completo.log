@@ -1,0 +1,438 @@
+﻿
+DiskEditor - teste em alvo fisico - 01/12/2026 14:25:03
+commit: 6e87c39 Teste em hardware real: pendrive em 6 formatos e disco do sistema (435 casos)
+disco do sistema: PhysicalDrive0
+
+== 1. usando o disco existente PhysicalDrive1 (pendrive)
+
+
+Number         : 1
+FriendlyName   : Kingston DataTraveler 2.0
+BusType        : USB
+Size           : 4127195136
+PartitionStyle : MBR
+
+
+
+
+pendrive vazio: gravando os arquivos de teste em D:
+volumes do pendrive continuam montados (o disco-cli trava ao escrever)
+layout: tabela de particoes, volume no LBA 128
+
+== 2. leitura do alvo \\.\PhysicalDrive1
+
+> disco-cli discos
+privilegio ............... administrador (leitura de setores liberada)
+
+dispositivo            modelo                              tamanho  set.log.  set.fis. observacao
+---------------------- ------------------------------ ------------ --------- --------- ----------
+\\.\PhysicalDrive0     WDSN740-SDDPNQD-256G-1004        238.47 GiB       512      4096 disco do sistema (somente leitura)
+\\.\PhysicalDrive1     Kingston DataTraveler 2.0          3.84 GiB       512       512 removivel (alvo de teste de escrita)
+  [codigo de saida: 0]
+
+> disco-cli particoes \\.\PhysicalDrive1 --detalhe
+alvo ....................... \\.\PhysicalDrive1
+tamanho .................... 3.84 GiB (8060928 setores de 512 bytes)
+particionamento ............ MBR
+assinatura do disco (MBR) .. 3DC1EFC9
+
+n     inicio (LBA)        setores      tamanho tipo                       sist.arq.    nome
+--- -------------- -------------- ------------ -------------------------- ------------ ----
+1              128        8060800     3.84 GiB FAT32 (LBA)                FAT32        
+
+particao 1
+  faixa ..................... LBA 128 a 8060927
+  tipo ...................... FAT32 (LBA)
+  byte de tipo (MBR) ........ 0x0C
+  sistema de arquivos ....... FAT32  (pelo conteudo do setor de
+                              boot, nao pelo tipo declarado)
+  alinhamento de 1 MiB ...... NAO (LBA % 2048 = 128)
+
+espaco fora de qualquer particao (fragmentacao externa do meio)
+  LBA            0           128 setores   64.00 KiB  antes da primeira particao
+  total ..................... 64.00 KiB em 1 lacuna(s)
+
+ocupacao ................... 3.84 GiB de 3.84 GiB (100.00%) em 1 particao(oes)
+  [codigo de saida: 0]
+
+> disco-cli volume \\.\PhysicalDrive1 --particao=1
+sistema de arquivos ........ FAT32
+rotulo ..................... DISKEDITOR
+numero de serie ............ E87A-9FC4
+bytes por setor ............ 512
+setores por cluster ........ 8
+bytes por cluster .......... 4096 (4.00 KiB)
+total de setores ........... 8060800
+total de clusters .......... 1005552
+primeiro cluster de dados .. 2 (LBA 16384)
+esquema de alocacao ........ encadeada
+
+traducao de endereco (logico -> fisico)
+  LBA = 16384 + (cluster - 2) x 8
+
+estruturas internas do volume
+  nome                     primeiro LBA        setores vital  descricao
+  setor de boot                       0              1 sim    BPB: o volume se descreve aqui. Sem ele os bytes seguintes sao ruido
+  FSInfo                              1              1 sim    cache de clusters livres e ponta da lista de livres
+  setor de boot de reserva              6              2 sim    copia do setor de boot e do FSInfo: redundancia da propria estrutura
+  FAT1                              672           7856 sim    tabela de alocacao: lista encadeada de clusters e mapa de livres
+  FAT2                             8528           7856 sim    copia de seguranca da propria FAT (BPB_NumFATs = 2)
+  diretorio raiz                  16384              8 nao    cluster 2, 1 cluster(s): na FAT32 a raiz nao tem posicao nem tamanho fixos
+  area de dados                   16384        8044416 nao    1005552 clusters de 4.00 KiB
+
+  As faixas marcadas como vitais sao recusadas pela camada 1
+  quando se tenta escrever nelas.
+
+setor de boot, campo a campo
+  campo                      offset  bytes valor                  observacao
+  BS_jmpBoot                      0      3 0xEB 0x58 0x90         salto para o codigo de inicializacao; EB..90 ou E9....
+  BS_OEMName                      3      8 "MSDOS5.0"             meramente informativo; nao identifica o sistema de arquivos
+  BPB_BytsPerSec                 11      2 512                    tamanho do setor; 512 e o valor historico do PC
+  BPB_SecPerClus                 13      1 8                      setores por CLUSTER (unidade de alocacao) = 4.00 KiB por cluster; potencia de dois, no maximo 128
+  BPB_RsvdSecCnt                 14      2 672                    setores antes da FAT1: setor de boot, FSInfo e as copias
+  BPB_NumFATs                    16      1 2                      copias da tabela de alocacao; 2 e a "copia de seguranca da propria FAT"
+  BPB_RootEntCnt                 17      2 0                      zero na FAT32: a raiz nao tem tamanho fixo, e um arquivo comum
+  BPB_TotSec16                   19      2 0                      zero na FAT32: o total vai em BPB_TotSec32, de 32 bits
+  BPB_Media                      21      1 0xF8                   descritor de midia; 0xF8 = disco fixo, 0xF0 = disquete. O mesmo valor aparece na entrada 0 da FAT
+  BPB_FATSz16                    22      2 0                      zero na FAT32: substituido por BPB_FATSz32
+  BPB_SecPerTrk                  24      2 63                     geometria CHS, legado; o LBA a substituiu
+  BPB_NumHeads                   26      2 255                    geometria CHS, legado
+  BPB_HiddSec                    28      4 128                    setores antes do volume no disco; igual ao LBA inicial da particao
+  BPB_TotSec32                   32      4 8060800                setores do volume = 3.84 GiB
+  BPB_FATSz32                    36      4 7856                   setores de UMA copia da FAT = 3.84 MiB; e o "espaco gasto com o endereco do proximo bloco"
+  BPB_ExtFlags                   40      2 0x0000                 as copias da FAT sao espelhadas em tempo real
+  BPB_FSVer                      42      2 0x0000                 versao da estrutura; 0x0000 e a unica definida
+  BPB_RootClus                   44      4 2                      cluster do diretorio raiz - a FAT32 "aloca o diretorio raiz em qualquer parte do disco"
+  BPB_FSInfo                     48      2 1                      setor do FSInfo, que guarda o cache de clusters livres
+  BPB_BkBootSec                  50      2 6                      copia de seguranca do setor de boot, normalmente o setor 6
+  BS_DrvNum                      64      1 0x80                   unidade para a INT 13h; 0x80 = primeiro disco fixo
+  BS_BootSig                     66      1 0x29                   0x29: os tres campos seguintes sao validos
+  BS_VolID                       67      4 0xE87A9FC4             numero de serie do volume, sorteado na formatacao
+  BS_VolLab                      71     11 "NO NAME"              rotulo; o valor autoritativo e a entrada de rotulo do diretorio raiz
+  BS_FilSysType                  82      8 "FAT32"                MERAMENTE INFORMATIVO: o tipo de FAT vem da contagem de clusters, que aqui da 1005552 clusters = FAT32
+  Signature_word                510      2 0xAA55                 0xAA55 obrigatorio, nos dois ultimos bytes do setor
+  (derivado) primeiroSetorDeDados        0      0 16384                  RsvdSecCnt + NumFATs x FATSz32
+  (derivado) setoresDeDados        0      0 8044416                TotSec32 - primeiroSetorDeDados
+  (derivado) contagemDeClusters        0      0 1005552                setoresDeDados / SecPerClus; DECIDE o tipo de FAT
+  (derivado) tipoDeFat            0      0 FAT32                  FAT12 se <= 4084 clusters, FAT16 se <= 65524, FAT32 acima
+  (leitura)                       0    512 512 bytes              tamanho do buffer efetivamente lido do dispositivo
+  [codigo de saida: 0]
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1
+\  (4 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+DHS--                4096            3 8589934595 2026-12-01 13:46:22           16384    System Volume Information\
+----A                  45            5 8589934596 2026-12-01 14:25:06           16384    LEIAME.TXT
+----A                  12            6 8589934601 2026-12-01 14:25:06           16384    Um nome de arquivo bem comprido para o VFAT.txt
+D----                4096            8 8589934603 2026-12-01 13:46:52           16384    PASTA\
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1 \PASTA
+\PASTA  (5 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+----A               65536           25 34359738371 2026-12-01 14:25:06           16432    BLOCO1.BIN
+----A               65536           57 34359738373 2026-12-01 14:25:08           16432    BLOCO3.BIN
+----A               65536           89 34359738375 2026-12-01 14:25:08           16432    BLOCO5.BIN
+----A               65536          121 34359738377 2026-12-01 14:25:10           16432    BLOCO7.BIN
+----A              204800          137 34359738378 2026-12-01 14:25:10           16432    FRAGMENT.BIN
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+
+> disco-cli cat \\.\PhysicalDrive1 --particao=1 \LEIAME.TXT
+Gravado pelo Windows para o DiskEditor ler.
+
+  [codigo de saida: 0]
+
+> disco-cli clusters \\.\PhysicalDrive1 --particao=1 \PASTA\FRAGMENT.BIN
+\PASTA\FRAGMENT.BIN
+  tamanho .................. 204800 bytes (200.00 KiB)
+  alocado .................. 204800 bytes (200.00 KiB)
+  esquema de alocacao ...... encadeada
+  faixas ................... 1
+  fragmentos ............... 1  (contiguo)
+
+cluster        LBA              offset no arq.          bytes observacao
+137-186        17464-17863                   0         204800 
+
+fragmentacao interna (slack space)
+  alocado - usado = 204800 - 204800 = 0 bytes (0 B)
+  Esse espaco esta reservado ao arquivo e nao pode ser usado por
+  outro: um cluster nunca pertence a dois arquivos. Com cluster de
+  4.00 KiB, o desperdicio medio por arquivo e de meio cluster.
+  [codigo de saida: 0]
+
+> disco-cli livres \\.\PhysicalDrive1 --particao=1
+volume ..................... FAT32
+total de clusters .......... 1005552 (3.84 GiB)
+ocupados ................... 120 (480.00 KiB)
+livres ..................... 1005432 (3.84 GiB, 99.99%)
+reservados ................. 2
+
+Os slides apresentam tres formas de anotar o espaco livre. Este
+volume usa nativamente a forma 'lista encadeada' (FAT1 + FSInfo (FSI_Free_Count confere)). As tres
+formas abaixo descrevem exatamente o MESMO espaco: a conversao entre
+elas e o que mostra que sao representacoes, nao informacoes distintas.
+
+1. BITMAP - um bit por cluster (0 livre, 1 ocupado)
+   tamanho da estrutura .... 1005552 bits = 122.75 KiB
+   custo ................... constante, independe da ocupacao
+
+2. LISTA ENCADEADA - cada bloco livre aponta o proximo
+   elos .................... 1005432
+   custo ................... cresce com o espaco LIVRE; achar N
+                             blocos exige percorrer N elos
+
+3. TABELA DE SEGMENTOS - (primeiro cluster, quantidade)
+   segmentos ............... 6
+   maior segmento .......... 1005367 clusters (3.84 GiB)
+   custo ................... cresce com a FRAGMENTACAO do espaco
+                             livre, nao com o tamanho dele
+
+Consequencia pratica: ha 3.84 GiB livres, mas o maior arquivo CONTIGUO que
+ainda cabe e de 3.84 GiB. Com alocacao contigua, e esse o limite - nao o
+espaco livre total. E a fragmentacao externa dos slides.
+  [codigo de saida: 0]
+
+> disco-cli buscar \\.\PhysicalDrive1 --texto=sera apagado --particao=1
+BUSCAR - texto "sera apagado"
+  alvo ..................... \\.\PhysicalDrive1
+  faixa .................... particao 1 (FAT32 (LBA))
+  setores .................. 128 a 8060927 (8060800)
+
+#1  LBA 16552, byte 13 do setor  (offset absoluto 8474637 = 0x81500D)
+    cluster 7: LIVRE - o dado esta num cluster que o sistema de arquivos nao usa (resto de arquivo apagado?)
+    0000814FFD  00 00 00 65 73 74 65 20  61 72 71 75 69 76 6F 20  |...este arquivo |
+    000081500D  73 65 72 61 20 61 70 61  67 61 64 6F 0D 0A 00 00  |sera apagado....|
+                ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^  ^^ ^^ ^^ ^^
+    000081501D  00 00 00 00 00 00 00 00  00 00 00 00              |............|
+
+#2  LBA 2097362, byte 301 do setor  (offset absoluto 1073849645 = 0x4001A52D)
+    cluster 260108: LIVRE - o dado esta num cluster que o sistema de arquivos nao usa (resto de arquivo apagado?)
+    004001A51D  00 00 00 65 73 74 65 20  61 72 71 75 69 76 6F 20  |...este arquivo |
+    004001A52D  73 65 72 61 20 61 70 61  67 61 64 6F 0D 0A 00 00  |sera apagado....|
+                ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^  ^^ ^^ ^^ ^^
+    004001A53D  00 00 00 FF FF FF FF 82  79 47 11 00              |........yG..|
+
+resumo: 2 ocorrencia(s) em 8060800 setores (3935.9 MiB) em 295.17 s
+
+O que o numero significa. A busca le SETORES, sem montar nada: acha o
+que o sistema de arquivos mostra e tambem o que ele nao mostra - texto de
+arquivo apagado em cluster livre, o resto de um arquivo antigo no slack
+do ultimo cluster. Com --particao, cada achado responde a pergunta
+inversa (de quem e este setor?), a mesma do mapa de clusters.
+  [codigo de saida: 0]
+
+== 3. recusas
+
+> disco-cli editar \\.\PhysicalDrive1 8060728 0 DE AD --sim
+erro: editar grava no alvo e exige --escrita. Sem ela o alvo e aberto somente para leitura, e nenhuma camada do programa chega a tentar a gravacao.
+  [codigo de saida: 2]
+OK     sem --escrita a edicao e recusada (codigo 2)
+
+> disco-cli editar \\.\PhysicalDrive1 0 446 00 --escrita --sim
+EDITAR - 1 byte(s) a partir do LBA 0, offset 446
+  setores afetados ......... 0 a 0 (1)
+  offset absoluto .......... 446 (0x1BE)
+  bytes que mudam .......... 0
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 0 a 0 sobrepoem a faixa protegida [0, 1)
+  motivo ................... MBR / setor de particionamento
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     o setor 0 (tabela de particoes ou boot do volume) e recusado (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive1 128 3 00 --escrita --sim --particao=1
+EDITAR - 1 byte(s) a partir do LBA 128, offset 3
+  setores afetados ......... 128 a 128 (1)
+  offset absoluto .......... 65539 (0x10003)
+  bytes que mudam .......... 1
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 128 a 128 sobrepoem a faixa protegida [128, 129)
+  motivo ................... setor de boot (BPB)
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     o setor de boot da FAT32 e recusado (codigo 3)
+FAT1 no LBA 800
+
+> disco-cli editar \\.\PhysicalDrive1 800 0 00 --escrita --sim --particao=1
+EDITAR - 1 byte(s) a partir do LBA 800, offset 0
+  setores afetados ......... 800 a 800 (1)
+  offset absoluto .......... 409600 (0x64000)
+  bytes que mudam .......... 1
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 800 a 800 sobrepoem a faixa protegida [800, 8656)
+  motivo ................... FAT1 (tabela de alocacao: destrui-la perde todos os arquivos)
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     a FAT1 e recusada (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive0 2048 0 00 --escrita --sim
+erro: '\\.\PhysicalDrive0' e o disco do sistema: a escrita direta nele nao e permitida por este programa. Use um arquivo de imagem, um disco virtual VHD ou um pendrive de teste.
+  [codigo de saida: 2]
+OK     o disco do sistema e recusado
+
+== 4. ciclo editar -> desfazer no LBA 8060728
+SHA-256 original ... 5708BC9AE7F8575579447EEFC2FBE844AFEBCBA310A2FC063F9FABE543880370
+
+> disco-cli hash \\.\PhysicalDrive1 
+SHA-256 - \\.\PhysicalDrive1
+  faixa .................... alvo inteiro
+  setores .................. 0 a 8060927 (8060928)
+  bytes resumidos .......... 4127195136
+  tempo .................... 343.97 s (11.4 MiB/s)
+  SHA-256 .................. 5708BC9AE7F8575579447EEFC2FBE844AFEBCBA310A2FC063F9FABE543880370
+
+O que o numero significa. O SHA-256 e um resumo CRIPTOGRAFICO: mudar um
+unico bit da faixa muda o resumo inteiro, e achar dois conteudos com o
+mesmo resumo e inviavel. Por isso o resumo antes de editar e o resumo
+depois de desfazer sendo iguais provam que o disco voltou a ser, bit a
+bit, o que era. O CRC32 da GPT detecta erro acidental, mas nao serve
+para isso: e facil fabricar outro conteudo com o mesmo CRC.
+OK     o SHA-256 do comando hash confere com o do PowerShell
+
+> disco-cli editar \\.\PhysicalDrive1 8060728 0 DE AD BE EF --escrita --sim --particao=1
+EDITAR - 4 byte(s) a partir do LBA 8060728, offset 0
+  setores afetados ......... 8060728 a 8060728 (1)
+  offset absoluto .......... 4127092736 (0xF5FE7000)
+  bytes que mudam .......... 4
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+  antes
+  00F5FE7000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  depois
+  00F5FE7000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+
+confirma a gravacao? [s/N] s (--sim)
+
+gravado.
+  anotacao ................. 1, 2026-12-01T14:40:57
+  verificada pelo registro . sim (releitura confere)
+  releitura do meio fisico . 512 bytes, 0 divergente(s)
+  bytes alterados anotados . 4
+  para desfazer ............ disco-cli desfazer \\.\PhysicalDrive1 --escrita --id=1
+
+O que o numero significa. Antes de gravar, o setor inteiro foi lido e
+guardado no registro, com o conteudo novo ao lado: e um JOURNAL, a mesma
+tecnica que o NTFS usa no $LogFile. A gravacao e seguida de releitura e
+comparacao; zero divergentes significa que o meio tem exatamente o que
+foi pedido. A edicao de poucos bytes custou 1 setor(es) inteiro(s),
+porque o setor e a menor unidade que o disco transfere (slide 14).
+  [codigo de saida: 0]
+OK     a edicao em area livre e aceita (codigo 0)
+OK     o registro de desfazer foi gravado
+dono da pasta do registro .. S-1-5-32-544; do arquivo .. S-1-5-32-544
+OK     a pasta e o registro tem dono Administradores (S-1-5-32-544)
+OK     o grupo Usuarios nao tem acesso a pasta do registro
+SHA-256 editado .... 58CC717DE03335623303C3C24A0B10AD52DEFEB09E5FEA1BC873AF6B39349795
+OK     o disco mudou
+
+> disco-cli hex \\.\PhysicalDrive1 8060728 -n 1
+setores 8060728 a 8060728  (512 bytes, offset 4127092736)
+
+00F5FE7000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7010  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7020  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7030  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7040  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7050  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7060  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7070  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7080  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7090  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE70A0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE70B0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE70C0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE70D0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE70E0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE70F0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7100  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7110  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7120  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7130  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7140  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7150  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7160  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7170  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7180  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE7190  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE71A0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE71B0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE71C0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE71D0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE71E0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00F5FE71F0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  [codigo de saida: 0]
+
+> disco-cli registro \\.\PhysicalDrive1
+REGISTRO DE DESFAZER - C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+    id  instante                   LBA set.  bytes ver. desf  estado atual do disco
+  ------------------------------------------------------------------------------------------------
+     1  2026-12-01T14:40:57    8060728    1      4  sim  nao  o disco esta como ficou depois da escrita
+  ------------------------------------------------------------------------------------------------
+  1 anotacao(oes), 1 pendente(s) de desfazer
+
+O que o numero significa. Cada linha e uma transacao do journal: onde
+foi gravado, quantos bytes mudaram, se a releitura confirmou a gravacao
+e se ja foi desfeita. A ultima coluna e conferida agora, relendo o disco:
+e a diferenca entre o que o registro afirma e o que o meio contem.
+  [codigo de saida: 0]
+
+> disco-cli desfazer \\.\PhysicalDrive1 --escrita --sim
+DESFAZER - 1 escrita(s), da mais recente para a mais antiga
+  registro ................. C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+anotacao 1 - 2026-12-01T14:40:57 - LBA 8060728, 1 setor(es), 4 byte(s) alterado(s)
+  no disco agora
+  00F5FE7000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  restaurado do registro
+  00F5FE7000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+  confirma a restauracao desta anotacao? [s/N] s (--sim)
+  restaurado: 512 bytes conferidos no meio fisico, 0 divergente(s)
+  registro: o disco esta como antes da escrita (desfeita)
+
+resumo: 1 de 1 desfeita(s), 0 cancelada(s); 512 bytes conferidos, 0 divergente(s)
+
+O que o numero significa. Desfazer e o ROLLBACK do journal: o conteudo
+anterior de cada setor, guardado antes da gravacao, volta ao disco, da
+escrita mais recente para a mais antiga. Zero divergentes significa que
+o setor voltou a ser, byte a byte, o que era antes da edicao. A recusa
+quando o disco mudou por fora e a mesma cautela de um journal real, que
+so reaplica ou desfaz transacoes cujo estado ele reconhece.
+  [codigo de saida: 0]
+OK     o desfazer termina com codigo 0
+SHA-256 desfeito ... 5708BC9AE7F8575579447EEFC2FBE844AFEBCBA310A2FC063F9FABE543880370
+OK     o SHA-256 depois de desfazer e IDENTICO ao original
+
+> disco-cli hash \\.\PhysicalDrive1 
+SHA-256 - \\.\PhysicalDrive1
+  faixa .................... alvo inteiro
+  setores .................. 0 a 8060927 (8060928)
+  bytes resumidos .......... 4127195136
+  tempo .................... 344.45 s (11.4 MiB/s)
+  SHA-256 .................. 5708BC9AE7F8575579447EEFC2FBE844AFEBCBA310A2FC063F9FABE543880370
+
+O que o numero significa. O SHA-256 e um resumo CRIPTOGRAFICO: mudar um
+unico bit da faixa muda o resumo inteiro, e achar dois conteudos com o
+mesmo resumo e inviavel. Por isso o resumo antes de editar e o resumo
+depois de desfazer sendo iguais provam que o disco voltou a ser, bit a
+bit, o que era. O CRC32 da GPT detecta erro acidental, mas nao serve
+para isso: e facil fabricar outro conteudo com o mesmo CRC.
+OK     e o comando hash diz o mesmo
+
+== resultado: 0 falha(s). Log em C:\Users\henri\Documents\diskeditor\teste-fisico-pendrive-sha.log

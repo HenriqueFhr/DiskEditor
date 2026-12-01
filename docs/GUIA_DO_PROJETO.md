@@ -14,6 +14,13 @@ painéis, casos, tópicos) foram refeitas compilando o `317f99a` numa *worktree*
 separada e rodando cada executável. As saídas citadas com data de 10/11 vêm
 desse build; as de 03/11 vêm da primeira versão e são marcadas assim.
 
+**Atualizado em 01/12/2026** com as pendências P1 a P4 (`docs/PENDENCIAS.md`), os
+comandos `hash`, `buscar` e `gravar`, o painel do vetor de eventos e o teste em
+hardware real (pendrive, VHD, disco do sistema e a GUI escrevendo no pendrive).
+As seções novas ou refeitas: 4.2, 4.6, 7.1, 7.2, 9 e as perguntas "Sobre o
+teste em hardware" (seção 11). Referências `:linha` em trechos de 01/12 apontam
+a árvore de trabalho desse dia.
+
 Os números de slide seguem o padrão `NN p.X` — por exemplo, `09 p.11` é a página
 11 de `09-ProcessoIII.pdf`.
 
@@ -58,9 +65,11 @@ isolados: eles são **a infraestrutura que o programa usa**.
 
 **O que falta, sem rodeios.** Desde 01/12/2026 o programa leu o disco real
 deste PC (somente leitura) e escreveu num pendrive formatado pelo Windows em
-FAT32 e NTFS, sobre MBR e GPT; um VHD não foi usado. Do ext4 só se lê o
-superbloco; a descompressão LZNT1 não existe. A remoção física de um pendrive
-durante uma operação foi só simulada.
+FAT32 e NTFS, sobre MBR e GPT, e num VHD, com o SHA-256 do disco inteiro de
+volta ao original depois do desfazer. A GUI escreveu no pendrive pela mesma
+`Sessao` dos botões, sem cliques automatizados: o Windows não deixa automatizar
+uma janela elevada. Do ext4 só se lê o superbloco; a descompressão LZNT1 não
+existe. A remoção física de um pendrive durante uma operação foi só simulada.
 
 ---
 
@@ -585,10 +594,33 @@ sistema. Se não conseguir descobrir, recusa: na dúvida, o disco é tratado com
 o do sistema. As conferências da CLI (`alvo.cpp`) e da GUI (`sessao.cpp`)
 continuam lá, mas deixaram de ser a única barreira.
 
-**Verificado na prática:** só a enumeração sem elevação (`discos` lista o
-SSD de 238,47 GiB, setor 512/4096, "disco do sistema"). A recusa de leitura
-(código 2, "Access is denied. (erro 5)") está registrada em
-`PROJETO_DISKEDITOR.md` §4 e §9.1. A leitura com elevação **nunca** foi feita.
+**Trava dos volumes para escrever** (`travarVolumesDoDisco`, `:175-240`, desde
+01/12/2026). O Windows nega escrita crua em setores de um volume **montado**
+(desde o Vista) e, num volume posto offline (`mountvol /p`), responde
+`ERROR_NOT_READY`. Ao abrir um disco **para escrita**, a camada 1:
+
+1. pergunta o número do disco (`IOCTL_STORAGE_GET_DEVICE_NUMBER`);
+2. enumera os volumes do Windows (`FindFirstVolumeW`) e, para cada um, pergunta
+   em que disco ele está (`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`);
+3. trava cada volume daquele disco (`FSCTL_LOCK_VOLUME`, com até 10 tentativas
+   de 200 ms, porque o Explorer e o antivírus abrem o volume por instantes) e o
+   desmonta (`FSCTL_DISMOUNT_VOLUME`);
+4. guarda os punhos dos volumes travados. A trava dura enquanto o disco estiver
+   aberto, e o Windows remonta o volume no próximo acesso depois de fechar.
+
+É **exclusão mútua** entre o editor e o driver de sistema de arquivos do
+Windows sobre o mesmo recurso: enquanto um escreve abaixo do sistema de
+arquivos, o outro não pode ter o volume em cache. Se um volume estiver em uso e
+não travar, a abertura é recusada com a explicação. Na prática, a letra do
+pendrive some do Explorer enquanto o disco está aberto para escrita. Esse
+defeito só apareceu no hardware real: sem a trava, nenhuma escrita em pendrive
+formatado funcionava.
+
+**Verificado na prática** (01/12/2026, com elevação): leitura do disco do
+sistema (GPT com os dois CRC32 conferindo, 6 partições, EFI e `C:` montados) e
+leitura e escrita num pendrive e num VHD (seção 9). Sem elevação, a enumeração
+funciona (`discos` lista o SSD de 238,47 GiB, setor 512/4096, "disco do
+sistema"), e a leitura é recusada com código 2, "Access is denied. (erro 5)".
 
 ### 4.3 `CacheDeSetores` — o cache como memória virtual
 
@@ -729,11 +761,66 @@ Só essa ordem reconstrói o original quando duas escritas tocaram o mesmo setor
   aplicada pela GUI (`Sessao`) e pela CLI (`editar`, com ou sem `--particao`).
   Até 03/11 só a GUI a aplicava; veja a seção 12.
 
-**Testes:** `tests/teste_desfazer.cpp`, 32 casos (os dois últimos, de
-write-ahead, entraram no commit `c3641ba`).
+**Testes:** `tests/teste_desfazer.cpp`, 38 casos em 01/12 (os de write-ahead
+entraram no commit `c3641ba`; os de gravação atômica, bloqueio e confirmação
+no desfazer, em 01/12).
 
-**Verificado na prática** sobre `.img`: editar, desfazer e conferir o SHA-256
-idêntico ao original (seção 9).
+**Verificado na prática** sobre `.img`, num pendrive e num VHD: editar,
+desfazer e conferir o SHA-256 idêntico ao original (seção 9). No pendrive e no
+VHD o SHA-256 foi do **disco inteiro**.
+
+### 4.6 Pasta protegida, SHA-256 e diário (01/12/2026)
+
+Os três vieram das pendências P1 a P3 (`docs/PENDENCIAS.md`, com o
+detalhamento e os testes).
+
+**Pasta protegida** (`src/dispositivo/pasta_protegida.cpp`). A pergunta da
+apresentação inicial foi: "e se alguém editar o `.desfazer.txt` à mão?". O
+desfazer aplica ao disco o conteúdo desse arquivo e, por projeto, passa por
+baixo das faixas vitais. No disco físico o registro ficava em
+`%LOCALAPPDATA%`, que qualquer processo do usuário grava **sem** elevação, e
+seria aplicado pelo editor elevado: um *confused deputy*. Agora:
+
+- o registro de disco físico fica em
+  `%ProgramData%\DiskEditor\PhysicalDriveN.desfazer.txt`;
+- a pasta é criada com dono **Administradores** (S-1-5-32-544) e DACL
+  **protegida**, sem herança, que só dá acesso a Administradores e SYSTEM. Uma
+  entrada OWNER RIGHTS tira do dono o direito implícito de trocar as
+  permissões;
+- antes de ler e antes de gravar, o programa confere o dono, as entradas da
+  DACL e se há ponto de reparse (*junction*). Uma pasta pré-criada por outro
+  processo é **recusada, não consertada**;
+- se o registro estiver ilegível ou desprotegido, o `RegistroDeDesfazer` fica
+  **bloqueado** (`bloqueio()`): o alvo abre, mas toda escrita e todo desfazer
+  são recusados, e o arquivo nunca é sobrescrito;
+- o registro é gravado em `<registro>.novo`, conferido e trocado de uma vez por
+  `rename`. Assim, disco cheio ou queda no meio não deixam um registro cortado.
+
+É a **matriz de proteção** da unidade de memória (slide 13) aplicada aos
+objetos do Windows: a ACL é a lista de controle de acesso por objeto, com
+sujeito e direito. Conferido em hardware: a pasta e o registro saíram com dono
+Administradores, e o grupo Usuários sem acesso.
+
+**SHA-256** (`src/nucleo/sha256.cpp`, FIPS 180-4, sem biblioteca externa) e o
+comando `hash <alvo> [--particao=N] [--lba=N] [-n setores]`. Ele lê direto do
+meio físico, por baixo do cache. Serve de prova de que o disco "voltou ao
+original": mudar um bit muda o resumo inteiro. O CRC32 da GPT não serve para
+isso, porque é fácil fabricar outro conteúdo com o mesmo CRC. Conferido contra
+os vetores do NIST e contra o `Get-FileHash` do PowerShell, inclusive nos 3,84
+GiB do pendrive.
+
+**Diário de operações** (`src/nucleo/diario.cpp`), em
+`%LOCALAPPDATA%\DiskEditor\diskeditor.log`, o mesmo para a CLI e a GUI. Grava
+uma linha por evento: abrir, recusa, escrita, desfazer, registro, hash,
+eventos e erros da GUI. Rotaciona em 1 MiB. **Nunca grava conteúdo de setor**,
+nem os bytes do `editar` ou o texto do `gravar` vindos da linha de comando.
+Quebras de linha na mensagem viram espaço, para uma mensagem vinda do disco
+não forjar uma linha do diário. `DISKEDITOR_DIARIO=0` desliga.
+
+**Detecção de BitLocker.** O OEM `-FVE-FS-` ou o GUID do BitLocker nos offsets
+160 e 424 marcam o volume como cifrado, e ele **não é montado**, com a
+explicação. Essa detecção vem antes da FAT: o BitLocker To Go mantém uma FAT
+plausível, a do volume de descoberta, que seria montada por engano.
 
 ---
 
@@ -813,7 +900,8 @@ com aviso.
 **Alinhamento** a 2048 setores (1 MiB): `Particao::alinhadaEm`
 (`tabela_particoes.hpp:94-96`), extensão ligada a flash e embarcados.
 
-**Testes:** `teste_mbr.cpp` (15 casos) e `teste_gpt.cpp` (23 casos), com
+**Testes:** `teste_mbr.cpp` (18 casos em 01/12, com o superfloppy e o MBR
+protetor de 0xFFFFFFFF setores) e `teste_gpt.cpp` (24, com o nome em ASCII), com
 corrupções fabricadas: CRC errado, cópia divergente, cadeia circular, MBR
 híbrido.
 
@@ -1107,8 +1195,39 @@ Na imagem de demonstração, disco = volume + 2048. Exemplo: o cluster 4 de
 - mostra só as linhas alteradas, com `^^` sob os bytes;
 - pede `[s/N]` (ou aceita `--sim`).
 
-Depois de gravar, relê o meio **por baixo do cache**. O journal fica em
-`<alvo>.desfazer.txt`.
+Depois de gravar, relê o meio **por baixo do cache**. O journal de uma imagem
+fica em `<alvo>.desfazer.txt`; o de um disco físico, na pasta protegida
+(seção 4.6).
+
+**`gravar`** (`comandos_editar.cpp`, 01/12) escreve num **arquivo** pelo
+caminho, no lugar:
+
+```
+disco-cli gravar demo.img \LEIAME.TXT --texto="novo" --particao=1 --escrita
+```
+
+O sistema de arquivos traduz o offset do arquivo para clusters e LBAs, e a
+escrita desce pela mesma pilha e pelo mesmo journal do `editar`. A escrita é
+**no lugar**: o tamanho do arquivo e a cadeia de clusters não mudam. O que
+passa do tamanho cai no **slack** do último cluster: o `cat` não mostra, e o
+`buscar` acha. O comando sugere desfazer por `--id=N`, e não `--tudo`, que
+desfaria também escritas antigas sem relação.
+
+**`buscar`** (`comandos_buscar.cpp` e `src/dispositivo/busca.cpp`, 01/12)
+procura bytes em hexadecimal ou `--texto=` (ASCII, ou UTF-16LE com `--utf16`,
+que é como FAT e NTFS guardam nomes longos) **nos setores**, sem montar nada.
+Acha também o que o sistema de arquivos não mostra. Com `--particao`, cada
+achado diz de quem é o setor: de qual arquivo, se está **livre** (resto de
+arquivo apagado) ou se pertence a uma estrutura (FAT, MFT, diretório). Lê em
+blocos e confere a fronteira entre blocos, para não perder uma ocorrência
+cortada ao meio. Código de saída 0 se achou e 1 se não achou, como o `grep`.
+Numa partição grande, use `--max=N`: a busca para no limite (no pendrive de 4
+GB, `--max=1` leva 1 s; a varredura inteira, ~5 min em USB 2.0).
+
+**`registro`** lista as anotações do journal (LBA, bytes alterados, se a
+releitura conferiu, se já foi desfeita) e, relendo o disco agora, o estado
+atual de cada uma. Por exemplo: "o disco esta como antes da escrita
+(desfeita)".
 
 **`desfazer`** (`:314-421`):
 
@@ -1133,8 +1252,28 @@ Depois de gravar, relê o meio **por baixo do cache**. O journal fica em
   um popup próprio de confirmação.
 - **Abertura pela linha de comando:** `diskeditor.exe demo.img` abre o alvo em
   somente leitura (`aplicativo.cpp:463`).
-- **Verificado na tela:** os doze painéis originais, commit `e2d8645` e
-  `PROJETO_DISKEDITOR.md` §9.1.
+- **Privilégio:** o manifesto é `asInvoker`, e a GUI **não** pede elevação. A
+  barra de estado mostra `usuario comum` ou `administrador`. Para abrir um
+  disco físico, é preciso executar como administrador.
+- **Escrita em disco físico:** a caixa **liberar escrita** do painel
+  Dispositivo vale para o próximo **abrir**. O disco do sistema abre sempre só
+  para leitura, com aviso. Ao abrir para escrita, os volumes do disco são
+  travados (seção 4.2).
+- **Desfazer com confirmação:** "desfazer a ultima" e "desfazer pelo id" abrem
+  o modal **confirmar desfazer**, com as linhas "no disco agora" × "volta do
+  registro". O botão **restaurar** fica desabilitado se o disco não confere
+  mais com o "depois".
+- **Verificado na tela:** os doze painéis originais (commit `e2d8645` e
+  `PROJETO_DISKEDITOR.md` §9.1), o de CPU (10/11), o de eventos e o modal de
+  desfazer (01/12), todos sobre `.img`.
+- **Verificado no disco físico** (01/12, 14/14): `tests/gui/teste_gui_disco_fisico.cpp`
+  compila a **mesma** `Sessao` e executa o mesmo código de cada botão: abrir
+  com escrita, montar, "gravar no disco", gravação na FAT1 e no setor 0
+  recusada, modal de desfazer, restaurar, disco do sistema só para leitura. Os
+  cliques não podem ser automatizados porque o Windows (UIPI) não deixa um
+  processo sem elevação mandar entrada para uma janela elevada. Roda por
+  `scripts/teste-gui-disco-fisico.ps1` e não entra no `ctest`.
+- **Roteiro da demonstração na tela:** `docs/ROTEIRO_DEMONSTRACAO_GUI.md`.
 
 ### 7.3 Modo didático (`src/didatico/`)
 
@@ -1180,8 +1319,29 @@ Contagem por executável, conferida em 10/11/2026 no commit `317f99a`
 | `teste_escalonador` | 12 | | `teste_fuzz` | 3 |
 | `teste_desfazer` | 35 | | **Total** | **360** |
 
+**Em 01/12/2026** (contagem refeita rodando cada executável, 435 casos em 22):
+
+| Executável | Casos | | Executável | Casos |
+|---|---:|---|---|---:|
+| `teste_bytes` | 8 | | `teste_mbr` | 18 |
+| `teste_tarefas` | 18 | | `teste_gpt` | 24 |
+| `teste_travas` | 37 | | `teste_fat32` | 27 |
+| `teste_banqueiro` | 17 | | `teste_ntfs` | 44 |
+| `teste_escalonador_cpu` | 28 | | `teste_ext4` | 15 |
+| `teste_eventos` | 40 | | `teste_rpi` | 14 |
+| `teste_cache` | 14 | | `teste_seguranca` | 10 |
+| `teste_escalonador` | 12 | | `teste_fuzz` | 3 |
+| `teste_desfazer` | 38 | | `teste_cripto` (SHA-256, BitLocker) | 11 |
+| `teste_busca` | 12 | | `teste_diario` | 6 |
+| `teste_pasta_protegida` | 13 | | `teste_cli` (o `disco-cli` de fora) | 26 |
+| | | | **Total** | **435** |
+
+Fora do `ctest` fica `teste_gui_disco_fisico` (`tests/gui/`), que exige
+administrador e um disco de teste (seção 7.2).
+
 O `teste_fuzz` tem 3 casos `PROVA`, mas o do meio percorre 3000 imagens
-mutadas (seção 8.4). Os 17 passaram em 10/11 com `ctest` sequencial. A
+mutadas (seção 8.4). Os 17 passaram em 10/11 com `ctest` sequencial, e os 22
+em 01/12. A
 repetição com `ctest -j 8` dez vezes seguidas foi feita em 03/11, sobre os 245
 casos de então, e refeita em 01/12 sobre os 403 (21 executáveis): dez rodadas,
 nenhuma falha.
@@ -1324,12 +1484,25 @@ imagens-base do fuzzer.
 | A imagem do Pi montar no Linux | **Não monta**, por construção: do ext4 só existe o superbloco |
 | FAT32 da imagem do Pi por `fsck` externo | **Não feito** |
 | Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** (10/11); os 80 000 casos citados no commit `b2ba751` não foram repetidos |
-| NTFS | **Só sobre o volume fabricado** dos testes |
-| GPT | **Só sobre GPTs fabricadas** nos testes |
+| NTFS | **Verificado em volumes do Windows** (01/12/2026): o pendrive formatado em NTFS sobre MBR e GPT e o `C:` deste PC; antes, só o volume fabricado dos testes |
+| GPT | **Verificado em GPTs do Windows** (01/12/2026): o pendrive em GPT e o disco do sistema, com os dois CRC32 conferindo; antes, só GPTs fabricadas |
 | Ler a GPT, a partição EFI e o `C:` deste PC | **Verificado** (01/12/2026, somente leitura): GPT com os dois CRC32 conferindo, 6 partições, EFI (FAT32) e `C:` (NTFS, 216,77 GiB) montados e listados |
-| Escrever em pendrive ou VHD | **Verificado em pendrive real** (01/12/2026, Kingston DataTraveler 3,84 GiB, formatado pelo próprio Windows): FAT32 e NTFS, em MBR e em GPT - leitura, busca, recusas (setor 0, setor de boot, FAT1), editar → desfazer com SHA-256 idêntico, registro de desfazer com dono Administradores; exFAT e FAT16 reconhecidos e recusados com explicação. Evidência em `docs/evidencias/`. VHD não testado |
+| Escrever em pendrive | **Verificado em pendrive real** (01/12/2026, Kingston DataTraveler 3,84 GiB, formatado pelo próprio Windows): FAT32 e NTFS, em MBR e em GPT - leitura, busca, recusas (setor 0, setor de boot, FAT1), editar → desfazer com SHA-256 idêntico, registro de desfazer com dono Administradores; exFAT e FAT16 reconhecidos e recusados com explicação. 52/52 em `teste-formatos.ps1` |
+| Escrever num VHD | **Verificado** (01/12/2026): VHD de 256 MiB formatado em FAT32 pelo Windows; recusas e editar → desfazer com o SHA-256 do disco inteiro idêntico (`A273D597…DBA3E5`) |
+| SHA-256 do pendrive inteiro | **Verificado** (01/12/2026): os 3,84 GiB, `5708BC9A…43880370` antes = depois do desfazer, PowerShell e `hash` concordando |
+| A GUI escrevendo no disco físico | **Verificado** (01/12/2026), pela `Sessao` e sem cliques (seção 7.2): 14/14, conferido de fora pela CLI |
 | ext4 além do superbloco, LZNT1, exFAT | **Não implementado** |
-| Busca de bytes (`buscar`) e gravação num arquivo pelo caminho (`gravar`) | **Verificado** (01/12) em `.img`, na CLI e no `teste_cli` |
+| Busca de bytes (`buscar`) e gravação num arquivo pelo caminho (`gravar`) | **Verificado** (01/12) em `.img`, na CLI e no `teste_cli`; o `buscar` também no pendrive (texto de arquivo apagado achado em cluster livre, em FAT32 e NTFS) |
+
+Os logs dos testes em hardware ficam em `docs/evidencias/`, e os scripts em
+`scripts/`:
+
+| Script | Para quê |
+|---|---|
+| `teste-formatos.ps1` | a matriz dos seis formatos no pendrive |
+| `teste-alvo-fisico.ps1` | o roteiro completo num VHD (padrão) ou num pendrive (`-Disco N`, com `-Rapido` para o SHA só da região) |
+| `teste-gui-disco-fisico.ps1` | a `Sessao` da GUI gravando e desfazendo no pendrive |
+| `formatar-pendrive.ps1` | deixa o pendrive num formato pré-definido para a demonstração |
 
 **Ressalva sobre medidas.** `tarefas --comparar` na imagem de 64 MiB dura
 microssegundos e a ocupação oscila muito. Em 03/11 deu 4,7% × 90,5%; outra vez
@@ -1854,8 +2027,54 @@ Veja a seção 8.3.
 **Por que fabricar imagens em vez de usar `mkfs`?**
 
 Não há dependência externa, e fabricar obriga a entender cada campo. A
-fragilidade é que fábrica e leitor podem errar juntos, e por isso falta o
-volume real.
+fragilidade é que fábrica e leitor podem errar juntos. Por isso, em 01/12, o
+leitor foi conferido em volumes formatados pelo próprio Windows, e o volume
+real achou dois casos que a fábrica não produzia: o superfloppy e o nome GPT
+em ASCII.
+
+### Sobre o teste em hardware
+
+**Por que a gravação na FAT1 e no setor 0 é recusada?**
+
+É a regra das **faixas protegidas**: leitura sim, escrita não. O setor 0 guarda
+a tabela de partições (offset 446). Com um byte errado ali, a partição some e o
+Windows passa a ver o disco como "não alocado". A FAT1 é a lista encadeada de
+clusters: um valor errado faz um arquivo "continuar" dentro de outro, ou um
+cluster ocupado parecer livre, e a próxima gravação escreve por cima de dados.
+A conferência é o **primeiro** passo de `escreverSetores`, antes do journal, da
+confirmação e do disco. Por isso a GUI diz "GRAVACAO RECUSADA - nada foi
+escrito no disco". E a proteção vale para o setor inteiro, porque o disco só
+grava setores inteiros: mudar 1 byte do setor 0 regrava a tabela e a
+assinatura juntas.
+
+**Por que o programa trava o volume antes de escrever?**
+
+Porque o Windows nega escrita crua num volume montado. E porque dois "donos"
+do mesmo disco, o driver de sistema de arquivos com o cache dele e o editor
+abaixo dele, corromperiam um ao outro. É exclusão mútua entre processos sobre
+um recurso, como no slide 09 (seção 4.2).
+
+**Como a GUI foi testada no disco físico, se não dá para automatizar os cliques?**
+
+A GUI precisa rodar elevada para abrir o disco, e o Windows (UIPI) não deixa um
+processo sem elevação mandar entrada para uma janela elevada. O teste
+`teste_gui_disco_fisico` compila a mesma `Sessao` da GUI e chama o mesmo código
+de cada botão. Os botões e os modais foram vistos na tela sobre `.img`. Na
+demonstração, o roteiro da GUI (`docs/ROTEIRO_DEMONSTRACAO_GUI.md`) faz o
+mesmo ciclo à mão no pendrive.
+
+**Como você sabe que o disco voltou exatamente ao que era?**
+
+O SHA-256 do disco **inteiro** antes de editar e depois de desfazer é o mesmo,
+calculado pelo comando `hash` do programa e, de forma independente, pelo
+`Get-FileHash` do PowerShell. Isso foi feito no VHD e nos 3,84 GiB do pendrive.
+
+**E se arrancarem o pendrive no meio da escrita?**
+
+O registro é gravado **antes** do setor (write-ahead) e trocado por `rename`.
+Assim, ou a anotação existe e o desfazer é possível, ou a escrita não
+começou. Isso foi testado por injeção de falha, não arrancando o pendrive de
+verdade.
 
 **Por que C++ e não Python?**
 

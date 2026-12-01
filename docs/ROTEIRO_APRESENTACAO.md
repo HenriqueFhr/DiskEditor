@@ -359,8 +359,13 @@ resumo: 1 de 1 desfeita(s), 0 cancelada(s); 512 bytes conferidos, 0 divergente(s
   a restauração cai numa estrutura vital. No disco físico, o registro fica
   numa pasta que só administradores gravam." (É a resposta à pergunta da
   apresentação inicial; detalhes em `docs/PENDENCIAS.md`, P1.)
-- "Isto foi verificado em imagem e **num pendrive real**, formatado pelo
-  Windows em FAT32 e NTFS, sobre MBR e GPT (`docs/evidencias/`)."
+- "Isto foi verificado em imagem, **num pendrive real** formatado pelo Windows
+  em FAT32 e NTFS, sobre MBR e GPT, e num VHD. No pendrive e no VHD, o
+  SHA-256 do **disco inteiro** voltou idêntico depois do desfazer
+  (`docs/evidencias/`)."
+- Se perguntarem por que o setor 0 ou a FAT são recusados: "São faixas
+  protegidas: leitura sim, escrita não. Um erro ali perde o disco inteiro, não
+  um arquivo. A recusa acontece antes de qualquer byte chegar ao disco."
 
 ---
 
@@ -534,9 +539,14 @@ abriu em somente leitura."
 
 **Se editar pela GUI**, o journal vai para `<imagem>.desfazer.txt`, o mesmo
 arquivo da CLI (corrigido em 03/11; veja a seção 12 do guia). O "desfazer"
-do painel abre a confirmação com o antes e depois (desde 01/12; **ainda não
-conferida na tela**). Mesmo assim, a demonstração de edição é mais segura
-pela CLI, que mostra cada passo no terminal.
+do painel abre a confirmação com o antes e depois (conferida na tela em 01/12).
+
+**Demonstração completa da GUI, no pendrive:** há um roteiro próprio, de 12 a
+15 min, em `docs/ROTEIRO_DEMONSTRACAO_GUI.md`. Ele cobre a abertura como
+administrador, partições, arquivos apagados e fragmentados, a gravação no
+disco com as recusas e o desfazer, o disco do sistema e os painéis de
+concorrência. Antes, rode `scripts/formatar-pendrive.ps1` e
+`scripts/teste-gui-disco-fisico.ps1`, como o roteiro explica.
 
 ---
 
@@ -581,16 +591,19 @@ soma de verificacao ........ confere (crc32c)
 **O que falar, com franqueza:**
 
 - "**O que não foi feito:**
-  - VHD não foi testado, e a remoção do pendrive durante a escrita só foi
-    simulada (o pendrive real e o disco do sistema foram testados em
-    01/12/2026);
+  - a remoção do pendrive durante a escrita só foi simulada, por injeção (o
+    pendrive real, um VHD e o disco do sistema foram testados em 01/12/2026);
+  - a GUI no disco físico foi testada pela mesma `Sessao` dos botões, mas sem
+    cliques automatizados: o Windows não deixa um programa comum clicar numa
+    janela de administrador;
   - do ext4 só se lê o superbloco, e a imagem do Pi não monta no Linux;
   - a descompressão LZNT1 não existe: arquivo comprimido é reconhecido e a
     leitura é recusada, em vez de devolver bytes errados."
-- "**Como sei que o leitor está certo sem o disco real?** Fabrico FAT32 e NTFS
-  byte a byte, com casos difíceis: fixup, data run com deslocamento negativo,
-  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 435
-  casos. Para o ext4, comparo com um superbloco gravado pelo `mke2fs` real. E
+- "**Como sei que o leitor está certo?** Fabrico FAT32 e NTFS byte a byte, com
+  casos difíceis: fixup, data run com deslocamento negativo, arquivo esparso,
+  nome longo, apagado. E leio com o próprio leitor: são 435 casos. Depois
+  conferi contra volumes formatados pelo próprio Windows, e o volume real achou
+  seis defeitos que a fábrica não mostrava. Para o ext4, comparo com um superbloco gravado pelo `mke2fs` real. E
   um fuzzer muta as estruturas para provar que bytes forjados são recusados,
   e não derrubam o programa: ele achou nove defeitos, todos corrigidos."
 - "**Testei os testes.** Com teste de mutação: injeta-se um defeito e vê-se se

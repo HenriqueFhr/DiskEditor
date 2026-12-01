@@ -1,10 +1,12 @@
-# Ponto de retomada — 10/11/2026
+# Ponto de retomada — 01/12/2026
 
 Estado exato do projeto e o que falta. Para retomar, peça:
 **"continue de `docs/RETOMAR.md`"**.
 
-Conferido no `master`, commit `317f99a`, compilado numa *worktree* separada
-(sem alterações não commitadas) e com cada executável de teste rodado.
+Conferido originalmente no `master`, commit `317f99a` (10/11), compilado numa
+*worktree* separada e com cada executável de teste rodado. Atualizado em
+01/12/2026 depois do teste em hardware real: suíte recompilada e rodada (22 de
+22) e contagem por executável refeita.
 
 ---
 
@@ -37,10 +39,10 @@ Conferido no `master`, commit `317f99a`, compilado numa *worktree* separada
 
 **435 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
 painéis na GUI e 117 tópicos no modo didático (106 dos slides, 11 de extensão).
-Os 62 casos, os comandos `hash`, `buscar` e `gravar`, o painel do vetor de
-eventos e os dois tópicos de 01/12 vieram das pendências P1 a P3
-(`docs/PENDENCIAS.md`), do acabamento e das funcionalidades (histórico,
-abaixo); **ainda não commitados** quando esta linha foi escrita.
+Os 75 casos novos, os comandos `hash`, `buscar` e `gravar`, o painel do vetor
+de eventos e os dois tópicos de 01/12 vieram das pendências P1 a P4
+(`docs/PENDENCIAS.md`), do acabamento, das funcionalidades e do teste em
+hardware (histórico, abaixo).
 
 | Camada | Módulo | Casos |
 |---|---|---|
@@ -54,12 +56,12 @@ abaixo); **ainda não commitados** quando esta linha foi escrita.
 | 1 | escalonador de E/S: 9 políticas, turnaround, deslocamento do cabeçote | 12 |
 | 0 | SHA-256 (vetores do NIST) e detecção de BitLocker | 11 |
 | 0, 1 | diário de operações (log da aplicação) | 6 |
-| 1 | registro de desfazer (write-ahead) e faixas protegidas | 35 |
+| 1 | registro de desfazer (write-ahead, gravação atômica, bloqueio) e faixas protegidas | 38 |
 | 1 | pasta protegida do registro de disco físico (ACL) e a regra única de "dispositivo" | 13 |
 | 1 | busca de bytes: fronteira entre blocos, sobrepostas, UTF-16, faixa | 12 |
-| 4 | `teste_cli`: o executável `disco-cli` de fora (códigos de saída, SHA-256, diário, `buscar`, `gravar`) | 20 |
-| 2 | MBR com cadeia estendida | 15 |
-| 2 | GPT: dois CRC32, cópia de segurança, faixas protegidas | 23 |
+| 4 | `teste_cli`: o executável `disco-cli` de fora (códigos de saída, SHA-256, diário, `buscar`, `gravar`) | 26 |
+| 2 | MBR com cadeia estendida, superfloppy e MBR protetor | 18 |
+| 2 | GPT: dois CRC32, cópia de segurança, faixas protegidas, nome em ASCII | 24 |
 | 3 | FAT32 completo + fábrica de imagem byte a byte | 27 |
 | 3 | NTFS: fixup, MFT, atributos, data runs, índices `$I30`, `$Bitmap` | 44 |
 | 3 | superbloco ext4, contra um superbloco real do `mke2fs` | 15 |
@@ -90,7 +92,19 @@ abaixo); **ainda não commitados** quando esta linha foi escrita.
 - a recusa de leitura do disco físico sem elevação ("Access is denied. (erro
   5)", código 2) e a enumeração dos discos sem privilégio;
 - a **janela aberta e conferida na tela** com os doze painéis originais
-  (commit `e2d8645`).
+  (commit `e2d8645`), e depois o de CPU, o de eventos e o modal de desfazer.
+
+**Verificado em hardware real** (01/12/2026; logs em `docs/evidencias/`):
+
+- pendrive Kingston 3,84 GiB formatado pelo Windows em seis formatos: 52/52;
+- roteiro completo no pendrive (`-Rapido`, 17/17) e com o SHA-256 dos 3,84 GiB
+  (0 falhas, `5708BC9A…43880370` original = desfeito);
+- VHD de 256 MiB: 0 falhas, SHA-256 do disco inteiro `A273D597…DBA3E5`
+  original = desfeito;
+- disco do sistema lido em somente leitura (GPT, EFI, `C:`), e recusado para
+  escrita;
+- a GUI (`Sessao`) gravando e desfazendo no pendrive: 14/14, conferido pela
+  CLI.
 
 **Números que variam a cada execução** (cite como ordem de grandeza):
 
@@ -202,29 +216,47 @@ abaixo); **ainda não commitados** quando esta linha foi escrita.
     alias `cli` (`Clear-Item`); `mountvol /p` deixava o volume offline (erro
     21); o `diskpart` formatava antes de o volume GPT existir; `Clear-Disk`
     não devolve mídia removível a RAW.
+- **01/12, VHD, SHA completo e GUI no disco físico**:
+  - modo VHD do `teste-alvo-fisico.ps1` refeito: o `diskpart` só cria e anexa
+    o VHD, e o resto vai por cmdlets, esperando o volume existir. 0 falhas,
+    com o SHA-256 do disco inteiro;
+  - SHA-256 dos 3,84 GiB do pendrive: o script quebrava acima de 2 GiB
+    (`[Math]::Min(int, int64)` escolhia a sobrecarga de 32 bits). Corrigido;
+    0 falhas;
+  - `tests/gui/teste_gui_disco_fisico.cpp` (fora do `ctest`) e
+    `scripts/teste-gui-disco-fisico.ps1`: a `Sessao` da GUI gravando no
+    pendrive pelo mesmo código dos botões, 14/14. Os cliques não podem ser
+    automatizados: o Windows (UIPI) não deixa um processo sem elevação mandar
+    entrada para a janela elevada;
+  - `scripts/formatar-pendrive.ps1`: seis formatos pré-definidos para a
+    demonstração, com os arquivos de exemplo (apagado, nome longo,
+    `FRAGMENT.BIN` em 5 fragmentos). Conferido em NTFS/GPT e FAT32/MBR;
+  - `docs/ROTEIRO_DEMONSTRACAO_GUI.md`: o roteiro da interface, passo a passo;
+  - documentação (relatório, guia, arquitetura, pendências) atualizada e PDF
+    de estudo regerado.
 
 ## 4. O que falta
 
-1. **Opcional: VHD.** O teste físico foi feito num pendrive; o modo VHD do
-   `teste-alvo-fisico.ps1` não foi executado. Também não foram: o SHA-256 do
-   pendrive inteiro (rodou com `-Rapido`, SHA da região editada) e arrancar
-   o pendrive durante uma escrita.
-2. **Revisar `docs/RELATORIO_FINAL.md` antes da entrega**: as contagens e as
-   ressalvas (o PENDENTE do alvo físico já foi trocado pelo resultado).
-3. **`docs/PENDENCIAS.md`**: P1 a P4 resolvidas; aberto só o resto da P2
+1. **Commit** do que foi feito em 01/12 depois de `6e87c39`. O repositório
+   **não tem remoto**: o trabalho só existe nesta máquina.
+2. **Ensaiar** a apresentação: o roteiro da CLI (`docs/ROTEIRO_APRESENTACAO.md`,
+   20 min) e o da GUI (`docs/ROTEIRO_DEMONSTRACAO_GUI.md`, 12-15 min), este
+   pelo menos uma vez no pendrive, como administrador, porque a parte na tela
+   não pode ser automatizada.
+3. **Revisar `docs/RELATORIO_FINAL.md` antes da entrega**: ainda tem o título
+   "rascunho".
+4. **`docs/PENDENCIAS.md`**: P1 a P4 resolvidas; aberto só o resto da P2
    (integridade e sigilo do registro, decidido não fazer agora, com o motivo).
-4. O PDF de estudo (`docs/DiskEditor_Estudo_Interno.pdf`) **não** foi
-   regerado com as mudanças de 01/12.
-5. Ensaiar o roteiro de 20 min, que foi reorganizado em 10/11 para incluir
-   interrupção, escalonamento de CPU e o cartão do Pi
-   (`docs/ROTEIRO_APRESENTACAO.md`).
+5. Não feito, e declarado: arrancar o pendrive durante uma escrita (só
+   simulado por injeção); `formatar-pendrive.ps1` em exFAT e FAT16 (os mesmos
+   passos passaram no `teste-formatos.ps1`).
 
 ## 5. Teste no disco real — precisa de janela elevada
 
-A leitura de setores do disco físico exige administrador, o que **não é
-possível de dentro de uma sessão do Claude Code**. O caminho preferido é o
-script do item 4.1, que faz tudo e registra a saída. Para conferir à mão, numa
-janela de terminal **como administrador**:
+A leitura de setores do disco físico exige administrador. O caminho preferido
+são os scripts de `scripts/` (`teste-alvo-fisico.ps1`, `teste-formatos.ps1`,
+`teste-gui-disco-fisico.ps1`), que fazem tudo e registram a saída. Para
+conferir à mão, numa janela de terminal **como administrador**:
 
 ```powershell
 cd C:\Users\henri\Documents\diskeditor
@@ -252,3 +284,7 @@ instrução privilegiada.
 - Faixas vitais (tabela de partições, FAT, MFT, `$Bitmap`, setor de boot) são
   recusadas pelo `RegistroDeDesfazer`, e o registro é salvo **antes** de o
   setor mudar.
+- Os scripts que **apagam** um disco (`teste-formatos.ps1`,
+  `formatar-pendrive.ps1`) recusam disco que não seja USB, que seja o do
+  sistema ou cujo modelo não contenha `-Modelo`. Confira o número com
+  `disco-cli discos` antes: ele muda quando outro USB é plugado.
