@@ -394,6 +394,35 @@ int main() {
         CONFERE_IGUAL(dados.atributosGpt, (1ULL << 60) | (1ULL << 62));
     }
 
+    PROVA("nome de particao gravado em ASCII (fora da especificacao) e reconhecido") {
+        // A particao de recuperacao do fabricante, no disco deste PC
+        // (01/12/2026): "Recovery Data" gravado um byte por caractere no
+        // campo UTF-16LE. Lido pela especificacao, vira caracteres chineses.
+        auto v = vetorDeEntradasPadrao();
+        const char ascii[] = "Recovery Data";
+        const std::size_t base = 1 * kBytesPorEntrada + 56;
+        for (std::size_t k = 0; k < 72; ++k) v[base + k] = std::byte{0};
+        for (std::size_t k = 0; k + 1 < sizeof ascii; ++k) {
+            v[base + k] = static_cast<std::byte>(static_cast<unsigned char>(ascii[k]));
+        }
+        auto img = montarImagemGpt(true, v, v);
+        const auto caminho = img.gravar("diskeditor_teste_gpt_ascii.img");
+        auto dev = disco::abrirImagem(caminho, false);
+        const auto t = disco::lerGpt(*dev);
+        CONFERE_IGUAL(t.particoes.size(), std::size_t{2});
+        if (t.particoes.size() == 2) {
+            CONFERE(t.particoes[1].nome.rfind("Recovery Data", 0) == 0);
+            CONFERE(t.particoes[0].nome == "Sistema EFI");   // UTF-16 de verdade: intacto
+        }
+        bool avisou = false;
+        for (const auto& a : t.achados) {
+            if (a.mensagem.find("ASCII") != std::string::npos) avisou = true;
+        }
+        CONFERE(avisou);
+        std::error_code erro;
+        std::filesystem::remove(caminho, erro);
+    }
+
     PROVA("CRC do cabecalho primario corrompido usa a copia de seguranca") {
         auto img = montarImagemGpt(true);
         // Corrompe SO o campo de CRC do cabecalho primario: todo o resto

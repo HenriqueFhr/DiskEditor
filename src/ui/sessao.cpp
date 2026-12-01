@@ -239,10 +239,12 @@ void Sessao::montarParticao(int n) {
     // A montagem le o disco e pode demorar: feita FORA da trava, para nao
     // bloquear o desenho da interface enquanto acontece.
     auto sistema = montar(recorte);
-    if (!sistema && palpitarSistemaDeArquivos(*recorte, 0) ==
-                        PalpiteDeSistemaDeArquivos::BitLocker) {
-        throw ErroDeEstrutura("esta particao nao pode ser montada: " +
-                              explicacaoDoBitLocker());
+    if (!sistema) {
+        // A mesma explicacao da CLI: BitLocker, exFAT, FAT12/16, ext, swap.
+        const auto motivo = explicacaoDeNaoMontavel(palpitarSistemaDeArquivos(*recorte, 0));
+        if (!motivo.empty()) {
+            throw ErroDeEstrutura("esta particao nao pode ser montada: " + motivo);
+        }
     }
     if (!sistema) {
         throw ErroDeEstrutura(
@@ -261,7 +263,10 @@ void Sessao::montarParticao(int n) {
     d->caminho = "\\";
     d->selecionada.reset();
 
-    if (d->pilha.desfazer != nullptr && n != 0) {
+    // Tambem com n == 0 (volume que ocupa o alvo inteiro, sem tabela de
+    // particoes): ate 01/12/2026 a condicao era `n != 0`, e num pendrive
+    // superfloppy a FAT ficava gravavel pela GUI.
+    if (d->pilha.desfazer != nullptr) {
         const auto particao = d->tabela ? d->tabela->particaoNumero(n) : std::nullopt;
         const Lba base = particao ? particao->primeiroSetor : 0;
         for (auto& faixa : vitais) {

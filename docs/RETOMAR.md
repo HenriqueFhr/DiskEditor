@@ -35,7 +35,7 @@ Conferido no `master`, commit `317f99a`, compilado numa *worktree* separada
 
 ## 2. O que está pronto e verificado
 
-**429 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
+**435 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
 painéis na GUI e 117 tópicos no modo didático (106 dos slides, 11 de extensão).
 Os 62 casos, os comandos `hash`, `buscar` e `gravar`, o painel do vetor de
 eventos e os dois tópicos de 01/12 vieram das pendências P1 a P3
@@ -179,26 +179,42 @@ abaixo); **ainda não commitados** quando esta linha foi escrita.
     `buscar --texto=1` procura "1", `--texto` sem valor é erro, e o
     `gravar --texto` sem valor não grava mais o caractere '1'. O diário
     mostra `--escrita`, e não `--escrita=1`.
+- **01/12, TESTE EM HARDWARE REAL** (pendrive Kingston 3,84 GiB e o disco do
+  sistema; logs em `docs/evidencias/`):
+  - `scripts/teste-formatos.ps1` (novo) formatou o pendrive **pelo Windows**
+    em FAT32 e NTFS, sobre MBR e GPT, e em exFAT e FAT16: **52/52 OK**.
+    FAT32 e NTFS: leitura, busca, recusas e editar → desfazer com SHA-256
+    idêntico; exFAT e FAT16: reconhecidos e recusados com explicação;
+  - `scripts/teste-alvo-fisico.ps1 -Disco 1 -Rapido`: **17/17 OK**, incluindo
+    a FAT1 recusada e o registro com dono Administradores; leu o disco do
+    sistema (GPT, EFI, `C:`) em somente leitura;
+  - defeitos que SÓ o hardware mostrou, corrigidos com teste: (1) escrita
+    crua em volume montado é negada pelo Windows - a camada 1 passou a
+    travar e desmontar os volumes do disco (`travarVolumesDoDisco`); (2) o
+    setor de boot de um superfloppy do Windows era lido como MBR (texto de
+    boot nos bytes 446-509 virava uma "partição" de 913 GiB) e a FAT ficava
+    sem proteção; (3) sem `--particao`, as estruturas do volume não entravam
+    na proteção (`protegerEstruturasVitais`, CLI e GUI); (4) MBR protetor com
+    0xFFFFFFFF setores saía como ERRO; (5) nome de partição GPT gravado em
+    ASCII pelo fabricante ("Recovery Data") saía ilegível; (6) exFAT e FAT16
+    davam erro técnico em vez de dizer o que são;
+  - defeitos dos scripts, também corrigidos: a função `Cli` colidia com o
+    alias `cli` (`Clear-Item`); `mountvol /p` deixava o volume offline (erro
+    21); o `diskpart` formatava antes de o volume GPT existir; `Clear-Disk`
+    não devolve mídia removível a RAW.
 
 ## 4. O que falta
 
-1. **Executar `scripts/teste-alvo-fisico.ps1` como administrador, no VHD.**
-   O script está pronto e **nunca foi executado**. Ele cria um VHD de 256 MiB
-   formatado em FAT32 **pelo próprio Windows** (um produtor independente das
-   fábricas), grava arquivos (nome longo, apagado, fragmentado), põe o disco
-   offline, lê com o `disco-cli`, confere as recusas, faz o ciclo editar →
-   desfazer com SHA-256 do disco inteiro e, no fim, lê o disco do sistema em
-   somente leitura. A saída vai para `teste-alvo-fisico.log`.
-2. **Depois, com `-Disco N`, num pendrive** já formatado em FAT32. Confira o
-   número do disco em `disco-cli discos` antes, e nunca use o do sistema.
-3. **Revisar `docs/RELATORIO_FINAL.md` antes da entrega**: conferir as
-   contagens contra a versão final, trocar o PENDENTE do alvo físico pelo
-   resultado do passo 1 e reler as ressalvas.
-4. **`docs/PENDENCIAS.md`**: P1 a P3 resolvidas em 01/12; abertas a **P4**
-   (teste com VHD e pendrive, itens 1 e 2 acima) e o resto da P2 (integridade e
-   sigilo do registro, decidido não fazer agora, com o motivo).
-   O PDF de estudo (`docs/DiskEditor_Estudo_Interno.pdf`) **não** foi
-   regerado com estas mudanças.
+1. **Opcional: VHD.** O teste físico foi feito num pendrive; o modo VHD do
+   `teste-alvo-fisico.ps1` não foi executado. Também não foram: o SHA-256 do
+   pendrive inteiro (rodou com `-Rapido`, SHA da região editada) e arrancar
+   o pendrive durante uma escrita.
+2. **Revisar `docs/RELATORIO_FINAL.md` antes da entrega**: as contagens e as
+   ressalvas (o PENDENTE do alvo físico já foi trocado pelo resultado).
+3. **`docs/PENDENCIAS.md`**: P1 a P4 resolvidas; aberto só o resto da P2
+   (integridade e sigilo do registro, decidido não fazer agora, com o motivo).
+4. O PDF de estudo (`docs/DiskEditor_Estudo_Interno.pdf`) **não** foi
+   regerado com as mudanças de 01/12.
 5. Ensaiar o roteiro de 20 min, que foi reorganizado em 10/11 para incluir
    interrupção, escalonamento de CPU e o cartão do Pi
    (`docs/ROTEIRO_APRESENTACAO.md`).

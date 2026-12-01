@@ -52,14 +52,13 @@ isolados: eles são **a infraestrutura que o programa usa**.
 |---|---|
 | Linguagem / UI | C++20, interface gráfica de painéis sobre Win32 + OpenGL 3, ligação estática |
 | Executáveis | `disco-cli.exe` (30 comandos) e `diskeditor.exe` (14 painéis) |
-| Testes | 429 casos em 22 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
+| Testes | 435 casos em 22 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
 | Base didática | 117 tópicos em 17 unidades: 106 dos slides e 11 de extensão declarada |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes |
 
-**O que falta, sem rodeios.** O programa nunca leu o disco real deste PC (a
-leitura exige administrador) e nunca escreveu em pendrive ou VHD (toda escrita
-verificada foi em `.img`). O script que faz isso existe
-(`scripts/teste-alvo-fisico.ps1`), mas **não foi executado**. Do ext4 só se lê o
+**O que falta, sem rodeios.** Desde 01/12/2026 o programa leu o disco real
+deste PC (somente leitura) e escreveu num pendrive formatado pelo Windows em
+FAT32 e NTFS, sobre MBR e GPT; um VHD não foi usado. Do ext4 só se lê o
 superbloco; a descompressão LZNT1 não existe. A remoção física de um pendrive
 durante uma operação foi só simulada.
 
@@ -1304,7 +1303,7 @@ imagens-base do fuzzer.
 
 | Afirmação | Situação |
 |---|---|
-| 429 casos passam (22 executáveis) | **Verificado** (01/12/2026, `ctest` sequencial, com busca, `gravar` e o painel de eventos; 360 em 17 até 10/11) |
+| 435 casos passam (22 executáveis) | **Verificado** (01/12/2026, `ctest` sequencial, com busca, `gravar` e o painel de eventos; 360 em 17 até 10/11) |
 | A suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 01/12**, com 403 casos em 21 executáveis: 10 de 10 rodadas sem falha (antes, em 03/11, com 245) |
 | Imagem FAT32 da fábrica lida pelo leitor (partições, lacuna de 1 MiB, `?EGREDO.TXT`, nome longo, 12 faixas, espaço livre) | **Verificado** em `.img` |
 | Ciclo `editar` → `desfazer` com SHA-256 idêntico | **Verificado** em `.img`. Em 03/11: original `8316AF1D…E853`, editado `F08A0516…C235`, desfeito `8316AF1D…E853` |
@@ -1327,8 +1326,8 @@ imagens-base do fuzzer.
 | Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** (10/11); os 80 000 casos citados no commit `b2ba751` não foram repetidos |
 | NTFS | **Só sobre o volume fabricado** dos testes |
 | GPT | **Só sobre GPTs fabricadas** nos testes |
-| Ler a GPT, a partição EFI e o `C:` deste PC | **Não feito**: exige administrador |
-| Escrever em pendrive ou VHD | **Não feito**: `scripts/teste-alvo-fisico.ps1` está pronto, mas **não foi executado** |
+| Ler a GPT, a partição EFI e o `C:` deste PC | **Verificado** (01/12/2026, somente leitura): GPT com os dois CRC32 conferindo, 6 partições, EFI (FAT32) e `C:` (NTFS, 216,77 GiB) montados e listados |
+| Escrever em pendrive ou VHD | **Verificado em pendrive real** (01/12/2026, Kingston DataTraveler 3,84 GiB, formatado pelo próprio Windows): FAT32 e NTFS, em MBR e em GPT - leitura, busca, recusas (setor 0, setor de boot, FAT1), editar → desfazer com SHA-256 idêntico, registro de desfazer com dono Administradores; exFAT e FAT16 reconhecidos e recusados com explicação. Evidência em `docs/evidencias/`. VHD não testado |
 | ext4 além do superbloco, LZNT1, exFAT | **Não implementado** |
 | Busca de bytes (`buscar`) e gravação num arquivo pelo caminho (`gravar`) | **Verificado** (01/12) em `.img`, na CLI e no `teste_cli` |
 

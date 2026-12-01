@@ -243,7 +243,8 @@ protegida: **21 executáveis e 403 casos**. Ainda em 01/12, a busca de bytes
 (+7) levaram a **22 executáveis e 422 casos**; a validação final do mesmo
 dia acrescentou 3 (registro atômico, offset perto de 2^64, diário sem o
 conteúdo do argv): **425 casos**; o registro ilegível que bloqueia a escrita
-e a opção sem valor distinguida de `=1` levaram a **429**.
+e a opção sem valor distinguida de `=1` levaram a **429**; o teste em
+hardware real (pendrive, disco do sistema) acrescentou 6: **435**.
 
 Trabalhando em paralelo, use `-Pasta build-<seumodulo>`: duas invocações do
 Ninja na mesma pasta se atropelam.
@@ -286,9 +287,12 @@ iniciar. As regras são aplicadas pela **camada 1**, não pela interface:
 5. **Confirmação explícita**, com hexdump de antes e depois.
 6. **Verificação após gravar.** O setor é relido e comparado.
 7. **Alvos de teste de escrita:** arquivos `.img`, discos virtuais VHD/VHDX e
-   pendrives. Nunca o `C:`. Até 10/11/2026 toda escrita verificada foi em
-   `.img`; `scripts/teste-alvo-fisico.ps1` exercita VHD e pendrive, mas ainda
-   não foi executado.
+   pendrives. Nunca o `C:`. Desde 01/12/2026 a escrita foi verificada num
+   pendrive real (FAT32 e NTFS, MBR e GPT; `scripts/teste-formatos.ps1` e
+   `teste-alvo-fisico.ps1`). Para escrever em disco físico, a camada 1 trava e
+   desmonta os volumes do disco (FSCTL_LOCK_VOLUME + FSCTL_DISMOUNT_VOLUME) e
+   segura a trava enquanto o disco estiver aberto: o Windows nega escrita crua
+   em volume montado.
 8. **Interpretação de bytes hostis.** Toda estrutura lida de um alvo é tratada
    como possivelmente forjada: tamanhos e posições são conferidos antes de
    alocar ou somar (revisão de segurança, commit `b2ba751`, com um caso por

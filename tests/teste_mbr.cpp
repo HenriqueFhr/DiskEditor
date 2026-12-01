@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "disco/arquivos/fat32.hpp"
 #include "disco/nucleo/bytes.hpp"
 #include "disco/particao/tabela_particoes.hpp"
 #include "prova.hpp"
@@ -319,6 +320,23 @@ int main() {
         CONFERE(temAchadoCom(t, "MBR PROTETOR"));
     }
 
+    PROVA("MBR protetor com 0xFFFFFFFF setores (como o Windows grava) nao e erro") {
+        // O disco do sistema deste PC (01/12/2026): GPT com MBR protetor cujo
+        // tamanho e 0xFFFFFFFF, como a especificacao UEFI permite. Antes, isso
+        // saia como "[ERRO] particao 1 passa do fim do disco".
+        std::vector<std::byte> setor(512 * 64, std::byte{0});
+        setor[446 + 4] = std::byte{0xEE};
+        setor[446 + 8] = std::byte{0x01};                                  // LBA 1
+        for (std::size_t i = 0; i < 4; ++i) setor[446 + 12 + i] = std::byte{0xFF};  // 0xFFFFFFFF
+        setor[510] = std::byte{0x55};
+        setor[511] = std::byte{0xAA};
+        auto dev = disco::dispositivoDeMemoria(setor, "protetor 0xFFFFFFFF", 512, false);
+        const auto t = disco::lerMbr(*dev);
+        CONFERE(t.temMbrProtetor);
+        CONFERE(!temAchadoCom(t, "passa do fim do disco"));
+        CONFERE(temAchadoCom(t, "0xFFFFFFFF", disco::AchadoDaTabela::Gravidade::Informacao));
+    }
+
     PROVA("cadeia estendida com tres logicas numera a partir de 5") {
         auto dev = disco::abrirImagem(estendida, false);
         const auto t = disco::lerMbr(*dev);
@@ -538,6 +556,53 @@ int main() {
         for (const auto& l : t.lacunas) {
             CONFERE(l.primeiroSetor + l.quantidadeDeSetores <= dev->totalDeSetores());
         }
+    }
+
+    PROVA("superfloppy do Windows: setor de boot com texto nos bytes 446-509 NAO e MBR") {
+        // O caso do pendrive real (01/12/2026): FAT32 sem tabela de
+        // particoes, formatado pelo Windows. O setor 0 termina em 0x55AA e o
+        // texto de boot ocupa o lugar das quatro entradas; lido como MBR, ele
+        // virava uma particao de 913 GiB no LBA 1634493285.
+        disco::ParametrosDaImagemFat32 p;
+        p.tamanhoEmBytes = 40ull * 1024 * 1024;
+        p.comMbr = false;
+        p.primeiroSetorDaParticao = 0;
+        auto bytes = disco::gerarImagemFat32(p);
+        const char texto[] = "\r\nRemove disks or other media.\xFF\r\nDisk error\xFF\r\nPress any key to restart\r\n";
+        for (std::size_t i = 0; i < 64; ++i) {
+            bytes[446 + i] = static_cast<std::byte>(static_cast<unsigned char>(texto[i % (sizeof texto - 1)]));
+        }
+        auto dev = disco::dispositivoDeMemoria(bytes, "superfloppy do Windows", 512, false);
+        const auto t = disco::lerTabelaDeParticoes(*dev);
+        CONFERE(t.formato == disco::FormatoDeParticionamento::Nenhum);
+        CONFERE(t.particoes.empty());
+        bool explicou = false;
+        for (const auto& a : t.achados) {
+            if (a.mensagem.find("SETOR DE BOOT") != std::string::npos) explicou = true;
+            CONFERE(a.gravidade != disco::AchadoDaTabela::Gravidade::Erro);
+        }
+        CONFERE(explicou);
+    }
+
+    PROVA("MBR de verdade com BPB no setor 0 continua sendo MBR (entradas coerentes)") {
+        // A deteccao exige as DUAS evidencias. Um setor 0 com BPB plausivel e
+        // entradas validas (status 0x80, particao dentro do disco) e um MBR.
+        disco::ParametrosDaImagemFat32 p;
+        p.tamanhoEmBytes = 40ull * 1024 * 1024;
+        p.comMbr = false;
+        p.primeiroSetorDaParticao = 0;
+        auto bytes = disco::gerarImagemFat32(p);
+        for (std::size_t i = 446; i < 510; ++i) bytes[i] = std::byte{0};
+        bytes[446] = std::byte{0x80};          // ativa
+        bytes[446 + 4] = std::byte{0x0C};      // FAT32 (LBA)
+        bytes[446 + 8] = std::byte{0x00};      // LBA 2048 (little-endian)
+        bytes[446 + 9] = std::byte{0x08};
+        bytes[446 + 12] = std::byte{0x00};     // 4096 setores
+        bytes[446 + 13] = std::byte{0x10};
+        auto dev = disco::dispositivoDeMemoria(bytes, "mbr com bpb", 512, false);
+        const auto t = disco::lerTabelaDeParticoes(*dev);
+        CONFERE(t.formato == disco::FormatoDeParticionamento::Mbr);
+        CONFERE_IGUAL(t.particoes.size(), std::size_t{1});
     }
 
     PROVA("lerTabelaDeParticoes escolhe MBR quando nao ha GPT") {

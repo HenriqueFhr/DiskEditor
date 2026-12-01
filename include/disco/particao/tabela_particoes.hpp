@@ -71,6 +71,11 @@ enum class PalpiteDeSistemaDeArquivos {
 /// dizerem o mesmo.
 [[nodiscard]] std::string explicacaoDoBitLocker();
 
+/// Por que um volume RECONHECIDO nao e montado (BitLocker, exFAT, FAT12/16,
+/// ext, swap, sem formatacao). Vazio para FAT32, NTFS e o que nao foi
+/// reconhecido. CLI e GUI usam o mesmo texto.
+[[nodiscard]] std::string explicacaoDeNaoMontavel(PalpiteDeSistemaDeArquivos p);
+
 /// Uma particao, no formato comum aos dois esquemas.
 struct Particao {
     int numero{0};                  ///< 1 a 4 no MBR; 1 a N na GPT

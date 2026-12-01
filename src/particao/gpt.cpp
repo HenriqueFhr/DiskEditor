@@ -234,6 +234,34 @@ void montaParticoes(TabelaDeParticoes& tabela, const Cabecalho& c, const Vetor& 
         // 36 unidades de 16 bits, nao 36 bytes: o nome tem 72 bytes.
         p.nome = utf16ParaUtf8(v.bytes, base + 56, 36);
         p.tipoLegivel = nomeDoTipoGpt(tipo);
+        // Nome gravado em ASCII simples, um byte por caractere, num campo que a
+        // especificacao define como UTF-16LE. Lido como manda a especificacao,
+        // "Recovery Data" vira 7 caracteres chineses ("Re" = U+6552...). Achado
+        // na particao de recuperacao do fabricante, no disco deste PC
+        // (01/12/2026). O sinal: os bytes ate o primeiro zero sao todos ASCII
+        // imprimivel, e nenhum byte alto de unidade UTF-16 e zero.
+        {
+            std::string ascii;
+            bool soAscii = true;
+            for (std::size_t k = 0; k < 72; ++k) {
+                const auto b = std::to_integer<unsigned char>(v.bytes[base + 56 + k]);
+                if (b == 0) break;
+                if (b < 0x20 || b > 0x7E) {
+                    soAscii = false;
+                    break;
+                }
+                ascii += static_cast<char>(b);
+            }
+            const auto segundo = std::to_integer<unsigned char>(v.bytes[base + 56 + 1]);
+            if (soAscii && ascii.size() >= 4 && segundo != 0) {
+                anotaf(tabela, AchadoDaTabela::Gravidade::Aviso, p.primeiroSetor,
+                       "entrada %u da GPT: o nome esta gravado em ASCII (\"%s\"), e nao em "
+                       "UTF-16LE como manda a especificacao UEFI - lido como UTF-16, sairia "
+                       "como caracteres sem sentido",
+                       static_cast<unsigned>(i + 1), ascii.c_str());
+                p.nome = ascii + " (ASCII, fora da especificacao)";
+            }
+        }
 
         if (p.ultimoSetor < p.primeiroSetor) {
             anotaf(tabela, AchadoDaTabela::Gravidade::Erro, p.primeiroSetor,

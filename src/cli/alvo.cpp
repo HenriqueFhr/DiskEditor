@@ -92,6 +92,28 @@ PilhaDeDispositivos abrirAlvo(const Argumentos& args) {
     return montarPilha(std::move(meio), cache, escalonamento, desfazer);
 }
 
+void protegerEstruturasVitais(const Argumentos& args, const PilhaDeDispositivos& pilha) {
+    if (pilha.desfazer == nullptr) return;
+    const auto tabela = lerTabelaDeParticoes(*pilha.topo);
+    for (auto& faixa : faixasDoParticionamento(tabela, pilha.topo->totalDeSetores())) {
+        pilha.desfazer->protegerFaixa(std::move(faixa));
+    }
+    if (args.temOpcao("particao") || args.temOpcao("p")) {
+        (void)montarDaLinhaDeComando(args, pilha);
+        return;
+    }
+    // Sem tabela de particoes (superfloppy: o pendrive formatado inteiro, sem
+    // MBR), nao ha particao para o usuario indicar - o volume e o alvo. Ele e
+    // montado mesmo sem --particao, para que FAT, MFT e setor de boot entrem
+    // na protecao. Midia sem formatacao simplesmente nao monta.
+    if (tabela.formato == FormatoDeParticionamento::Nenhum) {
+        try {
+            (void)montarDaLinhaDeComando(args, pilha);
+        } catch (const ErroDeEstrutura&) {
+        }
+    }
+}
+
 VolumeAberto montarDaLinhaDeComando(const Argumentos& args,
                                     const PilhaDeDispositivos& pilha) {
     VolumeAberto aberto;
@@ -104,16 +126,26 @@ VolumeAberto montarDaLinhaDeComando(const Argumentos& args,
         // particoes ("superfloppy").
         aberto.dispositivo = pilha.topo;
         aberto.sistema = montar(aberto.dispositivo);
-        if (!aberto.sistema &&
-            palpitarSistemaDeArquivos(*aberto.dispositivo, 0) ==
-                PalpiteDeSistemaDeArquivos::BitLocker) {
-            throw ErroDeEstrutura("o alvo nao pode ser montado: " + explicacaoDoBitLocker());
+        if (!aberto.sistema) {
+            const auto motivo =
+                explicacaoDeNaoMontavel(palpitarSistemaDeArquivos(*aberto.dispositivo, 0));
+            if (!motivo.empty()) {
+                throw ErroDeEstrutura("o alvo nao pode ser montado: " + motivo);
+            }
         }
         if (!aberto.sistema) {
             throw ErroDeEstrutura(
                 "nenhum sistema de arquivos reconhecido no inicio do alvo. "
                 "Se o alvo for um disco particionado, informe a particao com "
                 "--particao=N (veja 'particoes').");
+        }
+        // As estruturas vitais tambem aqui, com base 0: o volume E o alvo.
+        // Ate 01/12/2026 este caminho voltava sem registra-las, e num pendrive
+        // sem tabela de particoes (superfloppy) a FAT ficava gravavel.
+        if (pilha.desfazer != nullptr) {
+            for (auto faixa : aberto.sistema->faixasVitais()) {
+                pilha.desfazer->protegerFaixa(std::move(faixa));
+            }
         }
         return aberto;
     }
@@ -133,10 +165,6 @@ VolumeAberto montarDaLinhaDeComando(const Argumentos& args,
 
     aberto.sistema = montar(aberto.dispositivo);
     if (!aberto.sistema) {
-        if (particao->palpite == PalpiteDeSistemaDeArquivos::BitLocker) {
-            throw ErroDeEstrutura("a particao " + std::to_string(aberto.numeroDaParticao) +
-                                  " nao pode ser montada: " + explicacaoDoBitLocker());
-        }
         // O ext2/3/4 e reconhecido (0xEF53 no byte 1024), mas o programa so le
         // o superbloco dele: dizer isso e mais honesto que "desconhecido".
         if (particao->palpite == PalpiteDeSistemaDeArquivos::Ext2Ext3Ext4) {
@@ -146,6 +174,12 @@ VolumeAberto montarDaLinhaDeComando(const Argumentos& args,
                 "superbloco do ext4 - nao percorre diretorios nem le arquivos. Use "
                 "'superbloco <alvo> --particao=" +
                 std::to_string(aberto.numeroDaParticao) + "'");
+        }
+        // Reconhecido e nao suportado (BitLocker, exFAT, FAT12/16, swap...):
+        // dizer o que e, e por que nao monta.
+        if (const auto motivo = explicacaoDeNaoMontavel(particao->palpite); !motivo.empty()) {
+            throw ErroDeEstrutura("a particao " + std::to_string(aberto.numeroDaParticao) +
+                                  " nao pode ser montada: " + motivo);
         }
         throw ErroDeEstrutura(
             "nenhum sistema de arquivos reconhecido na particao " +

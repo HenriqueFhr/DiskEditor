@@ -351,6 +351,65 @@ int main(int argc, char** argv) {
         CONFERE(texto.find("--particao=1") != std::string::npos);
     }
 
+    PROVA("superfloppy (sem tabela de particoes): FAT1 e FAT2 recusadas sem --particao") {
+        // O formato de muitos pendrives: o volume FAT32 ocupa o disco
+        // inteiro, sem MBR. Ate 01/12/2026, sem particao a indicar, as
+        // estruturas do sistema de arquivos nao entravam na protecao e a FAT
+        // era gravada sem recusa.
+        disco::ParametrosDaImagemFat32 p;
+        p.tamanhoEmBytes = 40ull * 1024 * 1024;
+        p.comMbr = false;
+        p.primeiroSetorDaParticao = 0;
+        disco::RelatoDaImagemFat32 r;
+        auto bytes = disco::gerarImagemFat32(p, &r);
+        // Como o Windows grava: texto de boot nos bytes 446-509, que um leitor
+        // de MBR desatento toma por entradas de particao (pendrive real,
+        // 01/12/2026).
+        const char texto[] = "\r\nRemove disks or other media.\xFF\r\nDisk error\xFF\r\n";
+        for (std::size_t i = 0; i < 64; ++i) {
+            bytes[446 + i] =
+                static_cast<std::byte>(static_cast<unsigned char>(texto[i % (sizeof texto - 1)]));
+        }
+        const fs::path sf = prova::caminhoTemporario("diskeditor_cli_superfloppy.img");
+        std::ofstream(sf, std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(bytes.data()),
+                   static_cast<std::streamsize>(bytes.size()));
+        std::error_code erroDeRemocao;
+        fs::remove(sf.string() + ".desfazer.txt", erroDeRemocao);
+        const auto antes = shaDoArquivo(sf);
+
+        const auto fat1 = std::to_string(r.setoresReservados);
+        const auto fat2 = std::to_string(r.setoresReservados + r.setoresPorFat);
+        const auto a = rodar("editar " + aspas(sf) + " " + fat1 + " 0 00 --escrita --sim");
+        CONFERE_IGUAL(a.codigo, 3);
+        CONFERE(a.saida.find("FAT1") != std::string::npos);
+        CONFERE_IGUAL(rodar("editar " + aspas(sf) + " " + fat2 + " 0 00 --escrita --sim").codigo, 3);
+        CONFERE_IGUAL(rodar("editar " + aspas(sf) + " 0 3 00 --escrita --sim").codigo, 3);
+        CONFERE_IGUAL(shaDoArquivo(sf), antes);
+        fs::remove(sf);
+        fs::remove(sf.string() + ".desfazer.txt", erroDeRemocao);
+    }
+
+    PROVA("exFAT reconhecido: nao monta, e a mensagem diz que e exFAT") {
+        // Antes: "o setor de boot nao corresponde a FAT32 nem a NTFS", embora
+        // o programa ja soubesse que era exFAT (pendrive real, 01/12/2026).
+        disco::ParametrosDaImagemFat32 p;
+        p.tamanhoEmBytes = 40ull * 1024 * 1024;
+        p.comMbr = false;
+        p.primeiroSetorDaParticao = 0;
+        auto bytes = disco::gerarImagemFat32(p);
+        std::memcpy(bytes.data() + 3, "EXFAT   ", 8);
+        const fs::path ex = prova::caminhoTemporario("diskeditor_cli_exfat.img");
+        std::ofstream(ex, std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(bytes.data()),
+                   static_cast<std::streamsize>(bytes.size()));
+        const auto r = rodar("ls " + aspas(ex));
+        CONFERE_IGUAL(r.codigo, 2);
+        CONFERE(r.saida.find("exFAT") != std::string::npos);
+        CONFERE(r.saida.find("nao pode ser montado") != std::string::npos);
+        fs::remove(ex);
+    }
+
     PROVA("registro corrompido: editar e recusado e o arquivo nao e sobrescrito") {
         const auto outra = fabricarImagem("diskeditor_cli_corrompido.img");
         const fs::path registro = outra.string() + ".desfazer.txt";

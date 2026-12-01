@@ -15,7 +15,7 @@ Explicação de fundo para cada tópico: `docs/GUIA_DO_PROJETO.md`.
 
 ```powershell
 cd C:\Users\henri\Documents\diskeditor
-.\compilar.ps1 -Testar                        # 22 executáveis OK, 429 casos
+.\compilar.ps1 -Testar                        # 22 executáveis OK, 435 casos
 mkdir C:\Users\henri\demo -Force; cd C:\Users\henri\demo
 Remove-Item demo.img, demo.img.desfazer.txt, rpi.img -ErrorAction SilentlyContinue
 $C = "C:\Users\henri\Documents\diskeditor\build\disco-cli.exe"
@@ -96,7 +96,7 @@ reserva para perguntas.
   desfazer **é** um journal, e o deadlock acontece entre recursos reais do
   programa."
 - "Os números: C++20, sem biblioteca além da de interface gráfica, dois executáveis estáticos,
-  30 comandos e 429 casos de teste."
+  30 comandos e 435 casos de teste."
 
 ---
 
@@ -359,7 +359,8 @@ resumo: 1 de 1 desfeita(s), 0 cancelada(s); 512 bytes conferidos, 0 divergente(s
   a restauração cai numa estrutura vital. No disco físico, o registro fica
   numa pasta que só administradores gravam." (É a resposta à pergunta da
   apresentação inicial; detalhes em `docs/PENDENCIAS.md`, P1.)
-- "Isto foi verificado **em imagem**. Num pendrive ou VHD ainda não."
+- "Isto foi verificado em imagem e **num pendrive real**, formatado pelo
+  Windows em FAT32 e NTFS, sobre MBR e GPT (`docs/evidencias/`)."
 
 ---
 
@@ -580,15 +581,15 @@ soma de verificacao ........ confere (crc32c)
 **O que falar, com franqueza:**
 
 - "**O que não foi feito:**
-  - o programa nunca leu o disco real deste PC, porque precisa de administrador,
-    e nunca escreveu em pendrive ou VHD; o script que faz as duas coisas
-    (`scripts/teste-alvo-fisico.ps1`) está pronto, mas não foi executado;
+  - VHD não foi testado, e a remoção do pendrive durante a escrita só foi
+    simulada (o pendrive real e o disco do sistema foram testados em
+    01/12/2026);
   - do ext4 só se lê o superbloco, e a imagem do Pi não monta no Linux;
   - a descompressão LZNT1 não existe: arquivo comprimido é reconhecido e a
     leitura é recusada, em vez de devolver bytes errados."
 - "**Como sei que o leitor está certo sem o disco real?** Fabrico FAT32 e NTFS
   byte a byte, com casos difíceis: fixup, data run com deslocamento negativo,
-  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 429
+  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 435
   casos. Para o ext4, comparo com um superbloco gravado pelo `mke2fs` real. E
   um fuzzer muta as estruturas para provar que bytes forjados são recusados,
   e não derrubam o programa: ele achou nove defeitos, todos corrigidos."

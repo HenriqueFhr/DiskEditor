@@ -20,8 +20,10 @@ namespace disco {
 
 SistemaDeArquivosPtr montarComo(DispositivoPtr volume, PalpiteDeSistemaDeArquivos tipo) {
     switch (tipo) {
-        case PalpiteDeSistemaDeArquivos::Fat12:
-        case PalpiteDeSistemaDeArquivos::Fat16:
+        // So FAT32: o leitor de FAT do programa e de FAT32. Entregar FAT12/16
+        // a ele produzia uma excecao tecnica ("BPB_RootEntCnt/BPB_FATSz16
+        // diferentes de zero"); agora o volume simplesmente nao monta, e quem
+        // chama explica com explicacaoDeNaoMontavel.
         case PalpiteDeSistemaDeArquivos::Fat32:
             return montarFat32(std::move(volume));
         case PalpiteDeSistemaDeArquivos::Ntfs:
@@ -44,6 +46,9 @@ SistemaDeArquivosPtr montar(DispositivoPtr volume) {
     // BitLocker To Go, "dar certo" montando o volume de descoberta, que nao e
     // o conteudo do pendrive.
     if (tipo == PalpiteDeSistemaDeArquivos::BitLocker) return nullptr;
+    // Reconhecidos e nao suportados: a tentativa de FAT32/NTFS por cima so
+    // trocaria a explicacao certa por um erro de BPB.
+    if (!explicacaoDeNaoMontavel(tipo).empty()) return nullptr;
 
     // O palpite pode falhar num setor de boot corrompido. Antes de desistir,
     // tenta cada implementacao: cada montador confere as proprias assinaturas

@@ -247,11 +247,9 @@ int escrever(const Argumentos& args, DespachanteDeEventos& d, DispositivoPtr alv
         throw std::runtime_error("a pilha montada nao tem registro de desfazer: a escrita nao "
                                  "seria reversivel, e por isso nao e feita");
     }
-    // As mesmas faixas que `editar` protege: o setor 0 e a GPT.
-    for (auto& faixa : faixasDoParticionamento(lerTabelaDeParticoes(*pilha.topo),
-                                               pilha.topo->totalDeSetores())) {
-        pilha.desfazer->protegerFaixa(std::move(faixa));
-    }
+    // As mesmas faixas que `editar` protege: tabela de particoes, e as
+    // estruturas do sistema de arquivos com --particao ou num superfloppy.
+    protegerEstruturasVitais(args, pilha);
     // O MESMO arquivo de registro de `editar`, `desfazer` e `registro`: as
     // anotacoes anteriores sao carregadas para que esta escrita se some a
     // elas, e nao as apague ao salvar.

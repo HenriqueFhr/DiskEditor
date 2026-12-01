@@ -87,6 +87,16 @@ std::wstring paraWide(const std::string& s) {
     return w;
 }
 
+std::string paraUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                                        nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<std::size_t>(n), '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n,
+                          nullptr, nullptr);
+    return s;
+}
+
 /// Fecha o handle ao sair de escopo (RAII sobre um recurso do nucleo).
 class Punho {
 public:
@@ -162,6 +172,73 @@ bool consultarGeometria(HANDLE h, Geometria& g) {
 }
 
 class DiscoFisicoWindows final : public Dispositivo {
+    /// Volumes deste disco travados e desmontados enquanto ele esta aberto
+    /// para escrita (ver `travarVolumesDoDisco`). Fecham com o objeto, e o
+    /// Windows remonta o volume no proximo acesso.
+    std::vector<Punho> volumesTravados_;
+
+    /// O Windows recusa escrita crua em setores de um volume MONTADO (desde o
+    /// Vista), e com ERROR_NOT_READY nos de um volume posto OFFLINE (o que
+    /// `mountvol /p` faz). O caminho certo e o das ferramentas de gravacao de
+    /// imagem: o proprio processo que escreve trava o volume
+    /// (FSCTL_LOCK_VOLUME) e o desmonta (FSCTL_DISMOUNT_VOLUME), e segura a
+    /// trava enquanto escreve. Sem isto, nenhuma escrita em pendrive formatado
+    /// funcionava - achado no primeiro teste em hardware real, 01/12/2026.
+    void travarVolumesDoDisco(const std::string& caminho) {
+        STORAGE_DEVICE_NUMBER numero{};
+        DWORD devolvidos = 0;
+        if (!::DeviceIoControl(punho_.get(), IOCTL_STORAGE_GET_DEVICE_NUMBER, nullptr, 0,
+                               &numero, sizeof numero, &devolvidos, nullptr)) {
+            return;   // sem numero (ex.: volume \\.\X:), nada a enumerar
+        }
+        wchar_t nome[MAX_PATH];
+        HANDLE busca = ::FindFirstVolumeW(nome, MAX_PATH);
+        if (busca == INVALID_HANDLE_VALUE) return;
+        do {
+            std::wstring volume = nome;   // "\\?\Volume{...}\"
+            if (!volume.empty() && volume.back() == L'\\') volume.pop_back();
+            Punho h(::CreateFileW(volume.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                  0, nullptr));
+            if (!h.valido()) continue;
+            alignas(8) unsigned char bruto[sizeof(VOLUME_DISK_EXTENTS) + 16 * sizeof(DISK_EXTENT)];
+            if (!::DeviceIoControl(h.get(), IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0,
+                                   bruto, sizeof bruto, &devolvidos, nullptr)) {
+                continue;
+            }
+            const auto* extensoes = reinterpret_cast<const VOLUME_DISK_EXTENTS*>(bruto);
+            const DISK_EXTENT* lista = extensoes->Extents;
+            bool nesteDisco = false;
+            for (DWORD i = 0; i < extensoes->NumberOfDiskExtents && i < 16; ++i) {
+                if (lista[i].DiskNumber == numero.DeviceNumber) nesteDisco = true;
+            }
+            if (!nesteDisco) continue;
+
+            // Explorer e antivirus abrem o volume por instantes: algumas
+            // tentativas antes de desistir.
+            bool travou = false;
+            for (int tentativa = 0; tentativa < 10 && !travou; ++tentativa) {
+                travou = ::DeviceIoControl(h.get(), FSCTL_LOCK_VOLUME, nullptr, 0, nullptr, 0,
+                                           &devolvidos, nullptr) != 0;
+                if (!travou) ::Sleep(200);
+            }
+            if (!travou) {
+                ::FindVolumeClose(busca);
+                throw ErroDeDispositivo(
+                    "o volume " + paraUtf8(volume) + " de '" + caminho +
+                    "' esta em uso e nao pode ser travado para a escrita direta (" +
+                    mensagemDoWindows(::GetLastError()) +
+                    "). Feche janelas e programas que usem o pendrive e tente de novo.");
+            }
+            ::DeviceIoControl(h.get(), FSCTL_DISMOUNT_VOLUME, nullptr, 0, nullptr, 0,
+                              &devolvidos, nullptr);
+            diario::info("abrir", "volume " + paraUtf8(volume) + " de '" + caminho +
+                                      "' travado e desmontado para a escrita direta");
+            volumesTravados_.push_back(std::move(h));
+        } while (::FindNextVolumeW(busca, nome, MAX_PATH));
+        ::FindVolumeClose(busca);
+    }
+
 public:
     DiscoFisicoWindows(const std::string& caminho, bool permitirEscrita) {
         const DWORD acesso = GENERIC_READ | (permitirEscrita ? GENERIC_WRITE : 0u);
@@ -190,6 +267,8 @@ public:
             throw ErroDeDispositivo("nao foi possivel obter a geometria de '" +
                                     caminho + "': " + mensagemDoWindows(::GetLastError()));
         }
+
+        if (permitirEscrita) travarVolumesDoDisco(caminho);
 
         info_.descricao = caminho;
         info_.caminho = caminho;

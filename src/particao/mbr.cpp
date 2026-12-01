@@ -180,6 +180,17 @@ void confereLimites(TabelaDeParticoes& tabela, const Particao& p,
                static_cast<unsigned long long>(totalDeSetores));
         return;
     }
+    // MBR PROTETOR (0xEE) com tamanho 0xFFFFFFFF: a especificacao UEFI manda
+    // o tamanho do disco menos um, OU 0xFFFFFFFF; o Windows grava 0xFFFFFFFF
+    // mesmo em disco pequeno. Relatar isso como ERRO era falso positivo num
+    // disco perfeitamente normal (o disco do sistema, 01/12/2026).
+    if (p.tipoMbr == kTipoProtetorGpt && p.quantidadeDeSetores == 0xFFFFFFFFull) {
+        anotaf(tabela, AchadoDaTabela::Gravidade::Informacao, p.primeiroSetor,
+               "particao %d (MBR protetor) declara 0xFFFFFFFF setores: valor que a "
+               "especificacao UEFI permite em vez do tamanho real do disco",
+               p.numero);
+        return;
+    }
     if (p.quantidadeDeSetores > totalDeSetores - p.primeiroSetor) {
         anotaf(tabela, AchadoDaTabela::Gravidade::Erro, p.primeiroSetor,
                "particao %d passa do fim do disco: ultimo setor %llu, disco tem %llu",
@@ -365,6 +376,52 @@ TabelaDeParticoes lerMbr(Dispositivo& dispositivo) {
                "0 nao e um MBR - pode ser midia sem particoes (superfloppy)",
                static_cast<unsigned>(assinatura));
         return tabela;
+    }
+
+    // SETOR DE BOOT DE VOLUME, e nao MBR. Um pendrive formatado sem tabela de
+    // particoes (superfloppy) tem no setor 0 o setor de boot do proprio
+    // volume - que TAMBEM termina em 0x55AA. O codigo de boot dele ocupa os
+    // bytes 446 a 509, justamente onde um MBR guarda as quatro entradas; no
+    // FAT32 do Windows ha ali o texto "Remove disks or other media". Lido
+    // como tabela, isso virava uma "particao" de 913 GiB no LBA 1634493285
+    // (achado no primeiro teste em pendrive real, 01/12/2026), e o disco era
+    // tratado como particionado - o que deixava a FAT fora da protecao.
+    //
+    // A decisao usa as DUAS evidencias: ha um BPB de sistema de arquivos no
+    // setor 0, E as entradas sao impossiveis como tabela (byte de status que
+    // nao e 0x00 nem 0x80, particao comecando no LBA 0 ou passando do disco).
+    // Um MBR de verdade, com entradas coerentes, continua sendo lido como MBR.
+    {
+        const auto palpite = palpitarSistemaDeArquivos(dispositivo, 0);
+        const bool temBpb = palpite == PalpiteDeSistemaDeArquivos::Fat12 ||
+                            palpite == PalpiteDeSistemaDeArquivos::Fat16 ||
+                            palpite == PalpiteDeSistemaDeArquivos::Fat32 ||
+                            palpite == PalpiteDeSistemaDeArquivos::Ntfs ||
+                            palpite == PalpiteDeSistemaDeArquivos::ExFat ||
+                            palpite == PalpiteDeSistemaDeArquivos::BitLocker;
+        bool entradasImpossiveis = false;
+        for (std::size_t i = 0; i < kQuantidadeDeEntradas && temBpb; ++i) {
+            const auto e = leEntrada(setor, kOffsetPrimeiraEntrada + i * kTamanhoDaEntrada);
+            const bool vazia = e.tipo == kTipoVazio && e.primeiroSetor == 0 &&
+                               e.quantidadeDeSetores == 0 && e.indicador == 0;
+            if (vazia) continue;
+            if (e.indicador != 0x00 && e.indicador != 0x80) entradasImpossiveis = true;
+            if (e.quantidadeDeSetores != 0 &&
+                (e.primeiroSetor == 0 || e.primeiroSetor >= total ||
+                 e.quantidadeDeSetores > total - e.primeiroSetor)) {
+                entradasImpossiveis = true;
+            }
+        }
+        if (temBpb && entradasImpossiveis) {
+            anotaf(tabela, AchadoDaTabela::Gravidade::Informacao, 0,
+                   "o setor 0 e o SETOR DE BOOT de um volume %s, e nao um MBR: a midia nao "
+                   "tem tabela de particoes (superfloppy) e o volume ocupa o disco a partir "
+                   "do LBA 0. Os bytes 446 a 509, que num MBR seriam as quatro entradas, "
+                   "aqui sao codigo e texto de inicializacao do volume",
+                   nomeDoPalpite(palpite));
+            detalhe::preencherLacunas(tabela, total);
+            return tabela;   // formato Nenhum: sem particoes
+        }
     }
 
     // O limite dos 1024 cilindros do slide 16, medido neste disco.

@@ -8,75 +8,6 @@ resolvido, mova-o para a seção "Resolvidas" com a data e o commit.
 
 ## Abertas
 
-### P4. Teste com pendrive físico (e VHD)
-
-**Levantado em:** já constava no `RETOMAR.md` §4 e no
-`RELATORIO_FINAL.md` ("PENDENTE: teste em alvo físico"); registrado aqui em
-17/11/2026 para ficar junto das demais pendências. **Atualizado em 01/12/2026**
-com o que mudou nas P1 a P3.
-
-#### Situação
-
-- O script `scripts/teste-alvo-fisico.ps1` está pronto e **nunca foi
-  executado**. Ele exige uma janela **de administrador**, o que não é possível
-  de dentro de uma sessão do Claude Code.
-- No relatório final, constam como **"Não feito"**: escrever em pendrive ou
-  VHD, e ler a GPT, a partição EFI e o `C:` deste PC.
-- A **remoção física do dispositivo durante uma operação** só foi
-  **simulada** por injeção. Nenhum pendrive foi arrancado durante uma
-  escrita.
-- **O que o script passou a conferir em 01/12** (sem nunca ter rodado com
-  essas mudanças):
-  - o registro de desfazer vai para `%ProgramData%\DiskEditor\` (P1), com
-    dono Administradores (`S-1-5-32-544`) na pasta e no arquivo, e sem acesso
-    para o grupo Usuários;
-  - o `desfazer` recebe `--sim`, porque agora pede confirmação (P1);
-  - o SHA-256 do disco é calculado também pelo comando `hash` do programa e
-    conferido contra o do PowerShell, antes de editar e depois de desfazer
-    (P2);
-  - o diário de operações da execução vai para
-    `teste-alvo-fisico.diario.log`, ao lado do log (P3).
-
-#### Ordem de execução
-
-1. **VHD primeiro** (sem risco ao hardware), numa janela de administrador:
-
-   ```powershell
-   cd C:\Users\henri\Documents\diskeditor
-   .\scripts\teste-alvo-fisico.ps1
-   ```
-
-   Cria um VHD de 256 MiB formatado em FAT32 pelo próprio Windows, grava
-   arquivos (nome longo, apagado, fragmentado), confere as recusas, faz o
-   ciclo editar → desfazer com SHA-256 do disco inteiro e lê o disco do
-   sistema em somente leitura. A saída vai para `teste-alvo-fisico.log`.
-2. **Depois, o pendrive**, já formatado em FAT32 e **sem dados que
-   importem**. Conferir o número com `disco-cli discos` antes e **nunca usar
-   o do sistema**:
-
-   ```powershell
-   .\scripts\teste-alvo-fisico.ps1 -Disco N
-   ```
-
-3. **Opcional:** arrancar o pendrive durante uma escrita longa, para
-   confirmar com hardware real o que a injeção simulou (a escrita é
-   interrompida com erro claro, e o registro de desfazer permite restaurar
-   ao reconectar). Atenção: o número `PhysicalDriveN` pode mudar ao
-   reconectar, e o desfazer confere o conteúdo antes de restaurar justamente
-   por isso.
-4. **Opcional: o modal "confirmar desfazer" sobre o VHD**, pela GUI aberta
-   como administrador. Numa `.img` ele já foi conferido na tela em 01/12 (a
-   GUI é `asInvoker`: sem administrador, abre imagens normalmente).
-
-#### Ao terminar
-
-- Atualizar a tabela de verificação do `docs/RELATORIO_FINAL.md` (trocar o
-  "PENDENTE: teste em alvo físico" pelo resultado de cada passo, com trechos
-  do `teste-alvo-fisico.log`).
-- Atualizar `docs/RETOMAR.md` §4, itens 1 e 2.
-
----
-
 ### P2 (resto). Integridade e sigilo do registro de desfazer
 
 **Decidido em 01/12/2026 não fazer agora**, com o motivo registrado para não
@@ -101,6 +32,63 @@ lugar público) **com** dados sensíveis dentro.
 ---
 
 ## Resolvidas
+
+### P4. Teste em alvo físico (pendrive e disco do sistema)
+
+**Levantado em:** constava desde 05/11 no `RETOMAR.md` e no relatório
+("PENDENTE: teste em alvo físico"). **Resolvido em 01/12/2026** num pendrive
+real; o modo VHD do script não foi usado.
+
+**Alvo:** Kingston DataTraveler 2.0, 3,84 GiB, USB (PhysicalDrive1); e o disco
+do sistema (PhysicalDrive0) em somente leitura. Logs completos em
+`docs/evidencias/2026-12-01-matriz-de-formatos.log` e
+`docs/evidencias/2026-12-01-teste-alvo-fisico-pendrive.log`.
+
+**Resultados:**
+
+| Formato (criado pelo Windows) | Conferências | Observação |
+|---|---|---|
+| FAT32 em MBR | 11/11 | leitura, busca, recusas, editar → desfazer com SHA-256 idêntico |
+| NTFS em MBR | 11/11 | idem; primeiro NTFS real (antes, só a fábrica do projeto) |
+| NTFS em GPT | 11/11 | idem |
+| FAT32 em GPT | 11/11 | idem |
+| exFAT em MBR | 4/4 | reconhecido; recusa montar e diz que é exFAT |
+| FAT16 em MBR | 4/4 | reconhecido; recusa montar e diz que é FAT16 |
+| FAT32 em MBR, roteiro completo (`-Rapido`) | 17/17 | inclui FAT1 recusada, disco do sistema recusado, registro com dono Administradores (S-1-5-32-544) e sem acesso para Usuários |
+| Disco do sistema (GPT) | leitura | os dois CRC32 conferem, 6 partições, EFI (FAT32) e `C:` (NTFS) montados e listados |
+| FAT32 superfloppy (sem tabela) | leitura | `volume`, `ls`, `cat`, `clusters`, `livres` OK no volume real; as recusas e o ciclo de escrita nesse layout ficaram só nos testes automatizados |
+
+**Defeitos que só o hardware revelou (corrigidos, cada um com teste):**
+
+1. **Escrita negada em volume montado.** O Windows recusa escrita crua em
+   setores de volume montado (e com ERROR_NOT_READY num volume offline). A
+   camada 1 passou a travar e desmontar os volumes do disco ao abri-lo para
+   escrita (`DiscoFisicoWindows::travarVolumesDoDisco`, FSCTL_LOCK_VOLUME +
+   FSCTL_DISMOUNT_VOLUME), e solta ao fechar.
+2. **Superfloppy do Windows lido como MBR.** O setor de boot do volume termina
+   em 0x55AA, e o texto de boot nos bytes 446-509 virava uma "partição" de
+   913 GiB; com o disco tido como particionado, a FAT ficava sem proteção. O
+   leitor do MBR passou a reconhecer setor de boot de volume (BPB + entradas
+   impossíveis).
+3. **Sem `--particao`, o volume não protegia as próprias estruturas** (FAT,
+   setor de boot): CLI (`protegerEstruturasVitais`) e GUI.
+4. **MBR protetor com 0xFFFFFFFF setores** (valor permitido pela UEFI, e o que
+   o Windows grava) saía como ERRO no disco do sistema.
+5. **Nome de partição GPT em ASCII** ("Recovery Data", gravado pelo
+   fabricante num campo UTF-16LE) saía ilegível; agora é lido e o achado
+   aponta que está fora da especificação.
+6. **exFAT e FAT16** davam erro técnico de BPB; agora dizem o que são.
+
+**Defeitos dos scripts (corrigidos):** a função `Cli` colidia com o alias
+`cli` do PowerShell (`Clear-Item`); `mountvol /p` deixava o volume offline; o
+`diskpart` formatava antes de o volume GPT existir; o `Clear-Disk` não devolve
+mídia removível a RAW (`Initialize-Disk` recusava).
+
+**Não feito:** VHD; SHA-256 do pendrive inteiro (rodou com `-Rapido`, SHA da
+região editada - o modo completo existe e leva uns 15 minutos numa USB 2.0);
+arrancar o pendrive durante uma escrita (continua só simulado por injeção).
+
+---
 
 ### P1. Registro de desfazer editado à mão era aceito sem verificação
 
@@ -166,8 +154,9 @@ mostrou "desfazer cancelado: nada foi gravado"; "restaurar" desfez a
 anotação. (Uma nota anterior dizia que a GUI pede elevação: estava errada; o
 manifesto é `asInvoker`.)
 
-**Não conferido:** a pasta protegida **com dono Administradores de verdade**
-(só com processo elevado; o script da P4 confere).
+**Conferido em hardware (01/12, P4):** com processo elevado, a pasta
+`%ProgramData%\DiskEditor` e o registro saíram com dono Administradores
+(S-1-5-32-544) e sem acesso para o grupo Usuários.
 
 **Resposta curta para a banca:**
 

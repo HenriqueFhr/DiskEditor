@@ -1,0 +1,1108 @@
+﻿
+DiskEditor - matriz de formatos - 01/12/2026 13:40:13
+commit: 3badb9e Registro ilegivel bloqueia a escrita; opcao sem valor distinta de =1 (429 casos)
+alvo: PhysicalDrive1 - Kingston DataTraveler 2.0, USB, 3.84 GiB
+encerrando teste anterior (PID 34792)
+
+================ FAT32 em MBR ================
+formatado pelo Windows: MBR, particao 1, FAT32
+particao 1, LBA 128 a 8060927, volume D:
+volume montado em D: (o disco-cli trava ao escrever)
+
+> disco-cli particoes \\.\PhysicalDrive1
+alvo ....................... \\.\PhysicalDrive1
+tamanho .................... 3.84 GiB (8060928 setores de 512 bytes)
+particionamento ............ MBR
+assinatura do disco (MBR) .. 3DC1EE58
+
+n     inicio (LBA)        setores      tamanho tipo                       sist.arq.    nome
+--- -------------- -------------- ------------ -------------------------- ------------ ----
+1              128        8060800     3.84 GiB FAT32 (LBA)                FAT32        
+
+espaco fora de qualquer particao (fragmentacao externa do meio)
+  LBA            0           128 setores   64.00 KiB  antes da primeira particao
+  total ..................... 64.00 KiB em 1 lacuna(s)
+
+ocupacao ................... 3.84 GiB de 3.84 GiB (100.00%) em 1 particao(oes)
+  [codigo de saida: 0]
+OK     [FAT32 em MBR] particoes le a tabela (MBR)
+
+> disco-cli volume \\.\PhysicalDrive1 --particao=1
+sistema de arquivos ........ FAT32
+rotulo ..................... DISKEDTEST
+numero de serie ............ CEB5-1D87
+bytes por setor ............ 512
+setores por cluster ........ 8
+bytes por cluster .......... 4096 (4.00 KiB)
+total de setores ........... 8060800
+total de clusters .......... 1005552
+primeiro cluster de dados .. 2 (LBA 16384)
+esquema de alocacao ........ encadeada
+
+traducao de endereco (logico -> fisico)
+  LBA = 16384 + (cluster - 2) x 8
+
+estruturas internas do volume
+  nome                     primeiro LBA        setores vital  descricao
+  setor de boot                       0              1 sim    BPB: o volume se descreve aqui. Sem ele os bytes seguintes sao ruido
+  FSInfo                              1              1 sim    cache de clusters livres e ponta da lista de livres
+  setor de boot de reserva              6              2 sim    copia do setor de boot e do FSInfo: redundancia da propria estrutura
+  FAT1                              672           7856 sim    tabela de alocacao: lista encadeada de clusters e mapa de livres
+  FAT2                             8528           7856 sim    copia de seguranca da propria FAT (BPB_NumFATs = 2)
+  diretorio raiz                  16384              8 nao    cluster 2, 1 cluster(s): na FAT32 a raiz nao tem posicao nem tamanho fixos
+  area de dados                   16384        8044416 nao    1005552 clusters de 4.00 KiB
+
+  As faixas marcadas como vitais sao recusadas pela camada 1
+  quando se tenta escrever nelas.
+
+setor de boot, campo a campo
+  campo                      offset  bytes valor                  observacao
+  BS_jmpBoot                      0      3 0xEB 0x58 0x90         salto para o codigo de inicializacao; EB..90 ou E9....
+  BS_OEMName                      3      8 "MSDOS5.0"             meramente informativo; nao identifica o sistema de arquivos
+  BPB_BytsPerSec                 11      2 512                    tamanho do setor; 512 e o valor historico do PC
+  BPB_SecPerClus                 13      1 8                      setores por CLUSTER (unidade de alocacao) = 4.00 KiB por cluster; potencia de dois, no maximo 128
+  BPB_RsvdSecCnt                 14      2 672                    setores antes da FAT1: setor de boot, FSInfo e as copias
+  BPB_NumFATs                    16      1 2                      copias da tabela de alocacao; 2 e a "copia de seguranca da propria FAT"
+  BPB_RootEntCnt                 17      2 0                      zero na FAT32: a raiz nao tem tamanho fixo, e um arquivo comum
+  BPB_TotSec16                   19      2 0                      zero na FAT32: o total vai em BPB_TotSec32, de 32 bits
+  BPB_Media                      21      1 0xF8                   descritor de midia; 0xF8 = disco fixo, 0xF0 = disquete. O mesmo valor aparece na entrada 0 da FAT
+  BPB_FATSz16                    22      2 0                      zero na FAT32: substituido por BPB_FATSz32
+  BPB_SecPerTrk                  24      2 63                     geometria CHS, legado; o LBA a substituiu
+  BPB_NumHeads                   26      2 255                    geometria CHS, legado
+  BPB_HiddSec                    28      4 128                    setores antes do volume no disco; igual ao LBA inicial da particao
+  BPB_TotSec32                   32      4 8060800                setores do volume = 3.84 GiB
+  BPB_FATSz32                    36      4 7856                   setores de UMA copia da FAT = 3.84 MiB; e o "espaco gasto com o endereco do proximo bloco"
+  BPB_ExtFlags                   40      2 0x0000                 as copias da FAT sao espelhadas em tempo real
+  BPB_FSVer                      42      2 0x0000                 versao da estrutura; 0x0000 e a unica definida
+  BPB_RootClus                   44      4 2                      cluster do diretorio raiz - a FAT32 "aloca o diretorio raiz em qualquer parte do disco"
+  BPB_FSInfo                     48      2 1                      setor do FSInfo, que guarda o cache de clusters livres
+  BPB_BkBootSec                  50      2 6                      copia de seguranca do setor de boot, normalmente o setor 6
+  BS_DrvNum                      64      1 0x80                   unidade para a INT 13h; 0x80 = primeiro disco fixo
+  BS_BootSig                     66      1 0x29                   0x29: os tres campos seguintes sao validos
+  BS_VolID                       67      4 0xCEB51D87             numero de serie do volume, sorteado na formatacao
+  BS_VolLab                      71     11 "NO NAME"              rotulo; o valor autoritativo e a entrada de rotulo do diretorio raiz
+  BS_FilSysType                  82      8 "FAT32"                MERAMENTE INFORMATIVO: o tipo de FAT vem da contagem de clusters, que aqui da 1005552 clusters = FAT32
+  Signature_word                510      2 0xAA55                 0xAA55 obrigatorio, nos dois ultimos bytes do setor
+  (derivado) primeiroSetorDeDados        0      0 16384                  RsvdSecCnt + NumFATs x FATSz32
+  (derivado) setoresDeDados        0      0 8044416                TotSec32 - primeiroSetorDeDados
+  (derivado) contagemDeClusters        0      0 1005552                setoresDeDados / SecPerClus; DECIDE o tipo de FAT
+  (derivado) tipoDeFat            0      0 FAT32                  FAT12 se <= 4084 clusters, FAT16 se <= 65524, FAT32 acima
+  (leitura)                       0    512 512 bytes              tamanho do buffer efetivamente lido do dispositivo
+  [codigo de saida: 0]
+OK     [FAT32 em MBR] volume monta e decodifica o setor de boot
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1
+\  (4 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+DHS--                4096            3 8589934595 2026-12-01 13:40:54           16384    System Volume Information\
+----A                  45            5 8589934596 2026-12-01 13:40:58           16384    LEIAME.TXT
+----A                  12            6 8589934601 2026-12-01 13:40:58           16384    Um nome de arquivo bem comprido para o VFAT.txt
+D----                4096            8 8589934603 2026-12-01 13:40:58           16384    PASTA\
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+OK     [FAT32 em MBR] ls lista a raiz gravada pelo Windows
+
+> disco-cli cat \\.\PhysicalDrive1 --particao=1 \LEIAME.TXT
+Gravado pelo Windows para o DiskEditor ler.
+
+  [codigo de saida: 0]
+OK     [FAT32 em MBR] cat le o conteudo do arquivo
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1 \PASTA
+\PASTA  (3 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+----A               65536           25 34359738371 2026-12-01 13:41:00           16432    BLOCO1.BIN
+----A               65536           57 34359738373 2026-12-01 13:41:02           16432    BLOCO3.BIN
+----A               65536           89 34359738375 2026-12-01 13:41:02           16432    BLOCO5.BIN
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+OK     [FAT32 em MBR] ls entra numa subpasta
+
+> disco-cli buscar \\.\PhysicalDrive1 --texto=Gravado pelo Windows --particao=1 --max=1 --sem-dono
+BUSCAR - texto "Gravado pelo Windows"
+  alvo ..................... \\.\PhysicalDrive1
+  faixa .................... particao 1 (FAT32 (LBA))
+  setores .................. 128 a 8060927 (8060800)
+
+#1  LBA 16536, byte 0 do setor  (offset absoluto 8466432 = 0x813000)
+    0000812FF0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+    0000813000  47 72 61 76 61 64 6F 20  70 65 6C 6F 20 57 69 6E  |Gravado pelo Win|
+                ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^  ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^
+    0000813010  64 6F 77 73 20 70 61 72  61 20 6F 20 44 69 73 6B  |dows para o Disk|
+                ^^ ^^ ^^ ^^
+    0000813020  45 64 69 74                                       |Edit|
+
+resumo: 1 ocorrencia(s) - LIMITE atingido, ha mais (use --max=N) em 18432 setores (9.0 MiB) em 1.51 s
+
+O que o numero significa. A busca le SETORES, sem montar nada: acha o
+que o sistema de arquivos mostra e tambem o que ele nao mostra - texto de
+arquivo apagado em cluster livre, o resto de um arquivo antigo no slack
+do ultimo cluster. Com --particao, cada achado responde a pergunta
+inversa (de quem e este setor?), a mesma do mapa de clusters.
+  [codigo de saida: 0]
+OK     [FAT32 em MBR] buscar acha o texto do arquivo nos setores
+
+> disco-cli editar \\.\PhysicalDrive1 0 446 00 --escrita --sim
+EDITAR - 1 byte(s) a partir do LBA 0, offset 446
+  setores afetados ......... 0 a 0 (1)
+  offset absoluto .......... 446 (0x1BE)
+  bytes que mudam .......... 0
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 0 a 0 sobrepoem a faixa protegida [0, 1)
+  motivo ................... MBR / setor de particionamento
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [FAT32 em MBR] o setor 0 e recusado (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive1 128 3 00 --escrita --sim --particao=1
+EDITAR - 1 byte(s) a partir do LBA 128, offset 3
+  setores afetados ......... 128 a 128 (1)
+  offset absoluto .......... 65539 (0x10003)
+  bytes que mudam .......... 1
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 128 a 128 sobrepoem a faixa protegida [128, 129)
+  motivo ................... setor de boot (BPB)
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [FAT32 em MBR] o setor de boot do volume e recusado (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive1 8058880 0 DE AD BE EF --escrita --sim --particao=1
+EDITAR - 4 byte(s) a partir do LBA 8058880, offset 0
+  setores afetados ......... 8058880 a 8058880 (1)
+  offset absoluto .......... 4126146560 (0xF5F00000)
+  bytes que mudam .......... 4
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+  antes
+  00F5F00000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  depois
+  00F5F00000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+
+confirma a gravacao? [s/N] s (--sim)
+
+gravado.
+  anotacao ................. 1, 2026-12-01T13:41:14
+  verificada pelo registro . sim (releitura confere)
+  releitura do meio fisico . 512 bytes, 0 divergente(s)
+  bytes alterados anotados . 4
+  para desfazer ............ disco-cli desfazer \\.\PhysicalDrive1 --escrita --id=1
+
+O que o numero significa. Antes de gravar, o setor inteiro foi lido e
+guardado no registro, com o conteudo novo ao lado: e um JOURNAL, a mesma
+tecnica que o NTFS usa no $LogFile. A gravacao e seguida de releitura e
+comparacao; zero divergentes significa que o meio tem exatamente o que
+foi pedido. A edicao de poucos bytes custou 1 setor(es) inteiro(s),
+porque o setor e a menor unidade que o disco transfere (slide 14).
+  [codigo de saida: 0]
+OK     [FAT32 em MBR] editar perto do fim da particao (LBA 8058880) e aceito
+OK     [FAT32 em MBR] a regiao mudou
+
+> disco-cli desfazer \\.\PhysicalDrive1 --escrita --sim
+DESFAZER - 1 escrita(s), da mais recente para a mais antiga
+  registro ................. C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+anotacao 1 - 2026-12-01T13:41:14 - LBA 8058880, 1 setor(es), 4 byte(s) alterado(s)
+  no disco agora
+  00F5F00000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  restaurado do registro
+  00F5F00000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+  confirma a restauracao desta anotacao? [s/N] s (--sim)
+  restaurado: 512 bytes conferidos no meio fisico, 0 divergente(s)
+  registro: o disco esta como antes da escrita (desfeita)
+
+resumo: 1 de 1 desfeita(s), 0 cancelada(s); 512 bytes conferidos, 0 divergente(s)
+
+O que o numero significa. Desfazer e o ROLLBACK do journal: o conteudo
+anterior de cada setor, guardado antes da gravacao, volta ao disco, da
+escrita mais recente para a mais antiga. Zero divergentes significa que
+o setor voltou a ser, byte a byte, o que era antes da edicao. A recusa
+quando o disco mudou por fora e a mesma cautela de um journal real, que
+so reaplica ou desfaz transacoes cujo estado ele reconhece.
+  [codigo de saida: 0]
+OK     [FAT32 em MBR] desfazer devolve a regiao IDENTICA (SHA-256 dos 16 setores)
+
+================ NTFS em MBR ================
+formatado pelo Windows: MBR, particao 1, NTFS
+particao 1, LBA 128 a 8060927, volume D:
+volume montado em D: (o disco-cli trava ao escrever)
+
+> disco-cli particoes \\.\PhysicalDrive1
+alvo ....................... \\.\PhysicalDrive1
+tamanho .................... 3.84 GiB (8060928 setores de 512 bytes)
+particionamento ............ MBR
+assinatura do disco (MBR) .. 3DC1EE40
+
+n     inicio (LBA)        setores      tamanho tipo                       sist.arq.    nome
+--- -------------- -------------- ------------ -------------------------- ------------ ----
+1              128        8060800     3.84 GiB NTFS / exFAT / HPFS        NTFS         
+
+espaco fora de qualquer particao (fragmentacao externa do meio)
+  LBA            0           128 setores   64.00 KiB  antes da primeira particao
+  total ..................... 64.00 KiB em 1 lacuna(s)
+
+ocupacao ................... 3.84 GiB de 3.84 GiB (100.00%) em 1 particao(oes)
+  [codigo de saida: 0]
+OK     [NTFS em MBR] particoes le a tabela (MBR)
+
+> disco-cli volume \\.\PhysicalDrive1 --particao=1
+sistema de arquivos ........ NTFS 3.1
+rotulo ..................... DISKEDTEST
+numero de serie ............ AAD9-4E2E
+bytes por setor ............ 512
+setores por cluster ........ 8
+bytes por cluster .......... 4096 (4.00 KiB)
+total de setores ........... 8060799
+total de clusters .......... 1007599
+primeiro cluster de dados .. 0 (LBA 0)
+esquema de alocacao ........ indexada
+
+traducao de endereco (logico -> fisico)
+  LBA = 0 + (cluster - 0) x 8
+
+estruturas internas do volume
+  nome                     primeiro LBA        setores vital  descricao
+  setor de boot                       0              1 sim    a unica estrutura de posicao fixa do volume; e tambem o primeiro setor do arquivo $Boot (registro 7)
+  $MFT                          2097152            512 sim    a tabela de arquivos, com 256 registros de 1024 bytes - LCN 262144, 64 cluster(s)
+  $MFTMirr                           16              8 sim    copia dos primeiros registros da MFT - LCN 2, 1 cluster(s)
+  $LogFile                      2079648          17248 sim    o journal: toda alteracao de metadado e anotada aqui ANTES de ser aplicada, e e isso que permite recuperar o volume depois de uma queda de energia - LCN 259956, 2156 cluster(s)
+  $Bitmap                       2096896            248 sim    um bit por cluster do volume: o mapa de bits do controle de espaco livre - LCN 262112, 31 cluster(s)
+  $Boot                               0             16 sim    o setor de boot e o codigo de inicializacao, vistos como arquivo - LCN 0, 2 cluster(s)
+  diretorio raiz ($I30)             288              8 nao    o indice em arvore B+ do diretorio raiz; quando o diretorio e pequeno, nem existe - a arvore cabe no proprio registro MFT - LCN 36, 1 cluster(s)
+  copia do setor de boot        8060799              1 sim    no ultimo setor do volume: e por isso que TotalSectors costuma valer o total de setores menos um
+
+  As faixas marcadas como vitais sao recusadas pela camada 1
+  quando se tenta escrever nelas.
+
+setor de boot, campo a campo
+  campo                      offset  bytes valor                  observacao
+  JumpInstruction                 0      3 0x9052EB               salto para o codigo de inicializacao em 0x54
+  OEMID                           3      8 'NTFS    '             a identificacao do sistema de arquivos: vem do CONTEUDO, nao da tabela de particoes
+  BytesPerSector                 11      2 512                    setor logico
+  SectorsPerCluster              13      1 8                      byte cru 0x08: abaixo de 0x80 e a propria quantidade
+  ReservedSectors                14      2 0                      herdado do BPB da FAT; o NTFS exige zero
+  MediaDescriptor                21      1 0xF8                   0xF8 = disco rigido
+  SectorsPerTrack                24      2 63                     geometria CHS, obsoleta: o acesso e por LBA
+  NumberOfHeads                  26      2 255                    geometria CHS, obsoleta
+  HiddenSectors                  28      4 128                    setores antes do volume; o recorte do volume ja cuida disso
+  TotalSectors                   40      8 8060799                do VOLUME, nao do disco; costuma ser o total menos um, porque o ultimo setor guarda a copia deste setor de boot
+  MftClusterNumber               48      8 262144                 LCN do $MFT: a partir daqui todo o resto do volume e encontrado
+  MftMirrClusterNumber           56      8 2                      LCN do $MFTMirr: copia dos primeiros registros da MFT, usada quando a MFT esta ilegivel
+  ClustersPerMftRecord           64      1 1024 bytes             byte cru 0xF6: NEGATIVO significa 2^|v| BYTES, nao clusters
+  ClustersPerIndexBuffer         68      1 4096 bytes             byte cru 0x01: mesma convencao com sinal
+  VolumeSerialNumber             72      8 0xF8AAD992AAD94E2E     o Windows mostra so os 32 bits de baixo: AAD9-4E2E
+  Checksum                       76      4 0xF8AAD992             nao verificado pelo Windows na pratica
+  BootstrapCode                  84    426 (codigo)               o carregador do NTLDR/BOOTMGR: o mesmo papel dos 440 bytes do MBR
+  EndOfSectorMarker             510      2 0xAA55                 0xAA55 em little-endian
+  [codigo de saida: 0]
+OK     [NTFS em MBR] volume monta e decodifica o setor de boot
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1
+\  (16 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+-HS--                2560           35          4 2026-12-01 16:41:40.        2097160    $AttrDef
+-HS--                   0            0          8 2026-12-01 16:41:40.        2097168  r $BadClus
+-HS--              125952       262112          6 2026-12-01 16:41:40.        2097164    $Bitmap
+-HS--                8192            0          7 2026-12-01 16:41:40.        2097166    $Boot
+DHS--                   0            0         11 2026-12-01 16:41:40.        2097174  r $Extend\
+-HS--             8830976       259956          2 2026-12-01 16:41:40.        2097156    $LogFile
+-HS--              262144       262144          0 2026-12-01 16:41:40.        2097152    $MFT
+-HS--                4096            2          1 2026-12-01 16:41:40.        2097154    $MFTMirr
+-HS--                   0            0          9 2026-12-01 16:41:40.        2097170  r $Secure
+-HS--              131072            3         10 2026-12-01 16:41:40.        2097172    $UpCase
+-HS--                   0            0          3 2026-12-01 16:41:40.        2097158  r $Volume
+DHS--                4096           36          5 2026-12-01 16:42:04.        2097162    .\
+----A                  45            0         38 2026-12-01 16:42:01.        2097228  r LEIAME.TXT
+D----                   0            0         41 2026-12-01 16:42:03.        2097234  r PASTA\
+DHS--                   0            0         36 2026-12-01 16:41:57.        2097224  r System Volume Information\
+----A                  12            0         39 2026-12-01 16:42:01.        2097230  r Um nome de arquivo bem comprido para o VFAT.txt
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+OK     [NTFS em MBR] ls lista a raiz gravada pelo Windows
+
+> disco-cli cat \\.\PhysicalDrive1 --particao=1 \LEIAME.TXT
+Gravado pelo Windows para o DiskEditor ler.
+
+  [codigo de saida: 0]
+OK     [NTFS em MBR] cat le o conteudo do arquivo
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1 \PASTA
+\PASTA  (3 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+----A               65536         1433         43 2026-12-01 16:42:02.        2097238    BLOCO1.BIN
+----A               65536         1465         45 2026-12-01 16:42:03.        2097242    BLOCO3.BIN
+----A               65536         1497         47 2026-12-01 16:42:03.        2097246    BLOCO5.BIN
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+OK     [NTFS em MBR] ls entra numa subpasta
+
+> disco-cli buscar \\.\PhysicalDrive1 --texto=Gravado pelo Windows --particao=1 --max=1 --sem-dono
+BUSCAR - texto "Gravado pelo Windows"
+  alvo ..................... \\.\PhysicalDrive1
+  faixa .................... particao 1 (NTFS / exFAT / HPFS)
+  setores .................. 128 a 8060927 (8060800)
+
+#1  LBA 16536, byte 0 do setor  (offset absoluto 8466432 = 0x813000)
+    0000812FF0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+    0000813000  47 72 61 76 61 64 6F 20  70 65 6C 6F 20 57 69 6E  |Gravado pelo Win|
+                ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^  ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^
+    0000813010  64 6F 77 73 20 70 61 72  61 20 6F 20 44 69 73 6B  |dows para o Disk|
+                ^^ ^^ ^^ ^^
+    0000813020  45 64 69 74                                       |Edit|
+
+resumo: 1 ocorrencia(s) - LIMITE atingido, ha mais (use --max=N) em 18432 setores (9.0 MiB) em 1.54 s
+
+O que o numero significa. A busca le SETORES, sem montar nada: acha o
+que o sistema de arquivos mostra e tambem o que ele nao mostra - texto de
+arquivo apagado em cluster livre, o resto de um arquivo antigo no slack
+do ultimo cluster. Com --particao, cada achado responde a pergunta
+inversa (de quem e este setor?), a mesma do mapa de clusters.
+  [codigo de saida: 0]
+OK     [NTFS em MBR] buscar acha o texto do arquivo nos setores
+
+> disco-cli editar \\.\PhysicalDrive1 0 446 00 --escrita --sim
+EDITAR - 1 byte(s) a partir do LBA 0, offset 446
+  setores afetados ......... 0 a 0 (1)
+  offset absoluto .......... 446 (0x1BE)
+  bytes que mudam .......... 0
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 0 a 0 sobrepoem a faixa protegida [0, 1)
+  motivo ................... MBR / setor de particionamento
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [NTFS em MBR] o setor 0 e recusado (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive1 128 3 00 --escrita --sim --particao=1
+EDITAR - 1 byte(s) a partir do LBA 128, offset 3
+  setores afetados ......... 128 a 128 (1)
+  offset absoluto .......... 65539 (0x10003)
+  bytes que mudam .......... 1
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 128 a 128 sobrepoem a faixa protegida [128, 129)
+  motivo ................... setor de boot do NTFS: a unica estrutura de posicao fixa; sem ela nada no volume e localizavel
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [NTFS em MBR] o setor de boot do volume e recusado (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive1 8058880 0 DE AD BE EF --escrita --sim --particao=1
+EDITAR - 4 byte(s) a partir do LBA 8058880, offset 0
+  setores afetados ......... 8058880 a 8058880 (1)
+  offset absoluto .......... 4126146560 (0xF5F00000)
+  bytes que mudam .......... 4
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+  antes
+  00F5F00000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  depois
+  00F5F00000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+
+confirma a gravacao? [s/N] s (--sim)
+
+gravado.
+  anotacao ................. 1, 2026-12-01T13:42:31
+  verificada pelo registro . sim (releitura confere)
+  releitura do meio fisico . 512 bytes, 0 divergente(s)
+  bytes alterados anotados . 4
+  para desfazer ............ disco-cli desfazer \\.\PhysicalDrive1 --escrita --id=1
+
+O que o numero significa. Antes de gravar, o setor inteiro foi lido e
+guardado no registro, com o conteudo novo ao lado: e um JOURNAL, a mesma
+tecnica que o NTFS usa no $LogFile. A gravacao e seguida de releitura e
+comparacao; zero divergentes significa que o meio tem exatamente o que
+foi pedido. A edicao de poucos bytes custou 1 setor(es) inteiro(s),
+porque o setor e a menor unidade que o disco transfere (slide 14).
+  [codigo de saida: 0]
+OK     [NTFS em MBR] editar perto do fim da particao (LBA 8058880) e aceito
+OK     [NTFS em MBR] a regiao mudou
+
+> disco-cli desfazer \\.\PhysicalDrive1 --escrita --sim
+DESFAZER - 1 escrita(s), da mais recente para a mais antiga
+  registro ................. C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+anotacao 1 - 2026-12-01T13:42:31 - LBA 8058880, 1 setor(es), 4 byte(s) alterado(s)
+  no disco agora
+  00F5F00000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  restaurado do registro
+  00F5F00000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+  confirma a restauracao desta anotacao? [s/N] s (--sim)
+  restaurado: 512 bytes conferidos no meio fisico, 0 divergente(s)
+  registro: o disco esta como antes da escrita (desfeita)
+
+resumo: 1 de 1 desfeita(s), 0 cancelada(s); 512 bytes conferidos, 0 divergente(s)
+
+O que o numero significa. Desfazer e o ROLLBACK do journal: o conteudo
+anterior de cada setor, guardado antes da gravacao, volta ao disco, da
+escrita mais recente para a mais antiga. Zero divergentes significa que
+o setor voltou a ser, byte a byte, o que era antes da edicao. A recusa
+quando o disco mudou por fora e a mesma cautela de um journal real, que
+so reaplica ou desfaz transacoes cujo estado ele reconhece.
+  [codigo de saida: 0]
+OK     [NTFS em MBR] desfazer devolve a regiao IDENTICA (SHA-256 dos 16 setores)
+
+================ NTFS em GPT ================
+formatado pelo Windows: GPT, particao 1, NTFS
+particao 1, LBA 128 a 8060799, volume D:
+volume montado em D: (o disco-cli trava ao escrever)
+
+> disco-cli particoes \\.\PhysicalDrive1
+alvo ....................... \\.\PhysicalDrive1
+tamanho .................... 3.84 GiB (8060928 setores de 512 bytes)
+particionamento ............ GPT (com MBR protetor)
+assinatura do disco (MBR) .. 3DC1EE06
+MBR protetor ............... presente (tipo 0xEE) - a tabela
+                             verdadeira e a GPT
+
+GPT - cabecalho e conferencia
+  assinatura 'EFI PART' ....... valida
+  revisao ..................... 1.0
+  tamanho do cabecalho ........ 92 bytes
+  GUID do disco ............... 608C2A17-B3D0-40D1-8964-EE721FF7A58C
+  setores usaveis ............. 34 a 8060894
+  entradas reservadas ......... 128 de 128 bytes cada
+  CRC32 do cabecalho .......... confere (lido 7FAB072B, calculado 7FAB072B)
+  CRC32 das entradas .......... confere (lido 15C7FC8B, calculado 15C7FC8B)
+  copia de seguranca .......... presente e igual a primaria
+  LBA da copia ................ 8060927
+
+n     inicio (LBA)        setores      tamanho tipo                       sist.arq.    nome
+--- -------------- -------------- ------------ -------------------------- ------------ ----
+1              128        8060672     3.84 GiB Microsoft basic data       NTFS         Basic data partition
+
+espaco fora de qualquer particao (fragmentacao externa do meio)
+  LBA            0           128 setores   64.00 KiB  antes da primeira particao
+  LBA      8060800           128 setores   64.00 KiB  folga final
+  total ..................... 128.00 KiB em 2 lacuna(s)
+
+achados na tabela
+  [info ] LBA 0: entrada 1 e o MBR PROTETOR (tipo 0xEE), que cobre 4294967295 setores a partir do LBA 1: a tabela verdadeira esta na GPT, e este MBR existe apenas para que ferramenta antiga veja o disco como ocupado
+  [ERRO ] LBA 1: particao 1 passa do fim do disco: ultimo setor 4294967295, disco tem 8060928
+  [info ] LBA 0: 1 particoes em 128 entradas reservadas (127 slots com GUID de tipo nulo, isto e, vazios)
+
+ocupacao ................... 3.84 GiB de 3.84 GiB (100.00%) em 1 particao(oes)
+  [codigo de saida: 0]
+OK     [NTFS em GPT] particoes le a tabela (GPT)
+
+> disco-cli volume \\.\PhysicalDrive1 --particao=1
+sistema de arquivos ........ NTFS 3.1
+rotulo ..................... DISKEDTEST
+numero de serie ............ 081A-33B8
+bytes por setor ............ 512
+setores por cluster ........ 8
+bytes por cluster .......... 4096 (4.00 KiB)
+total de setores ........... 8060671
+total de clusters .......... 1007583
+primeiro cluster de dados .. 0 (LBA 0)
+esquema de alocacao ........ indexada
+
+traducao de endereco (logico -> fisico)
+  LBA = 0 + (cluster - 0) x 8
+
+estruturas internas do volume
+  nome                     primeiro LBA        setores vital  descricao
+  setor de boot                       0              1 sim    a unica estrutura de posicao fixa do volume; e tambem o primeiro setor do arquivo $Boot (registro 7)
+  $MFT                          2097152            512 sim    a tabela de arquivos, com 256 registros de 1024 bytes - LCN 262144, 64 cluster(s)
+  $MFTMirr                           16              8 sim    copia dos primeiros registros da MFT - LCN 2, 1 cluster(s)
+  $LogFile                      2079648          17248 sim    o journal: toda alteracao de metadado e anotada aqui ANTES de ser aplicada, e e isso que permite recuperar o volume depois de uma queda de energia - LCN 259956, 2156 cluster(s)
+  $Bitmap                       2096896            248 sim    um bit por cluster do volume: o mapa de bits do controle de espaco livre - LCN 262112, 31 cluster(s)
+  $Boot                               0             16 sim    o setor de boot e o codigo de inicializacao, vistos como arquivo - LCN 0, 2 cluster(s)
+  diretorio raiz ($I30)             288              8 nao    o indice em arvore B+ do diretorio raiz; quando o diretorio e pequeno, nem existe - a arvore cabe no proprio registro MFT - LCN 36, 1 cluster(s)
+  copia do setor de boot        8060671              1 sim    no ultimo setor do volume: e por isso que TotalSectors costuma valer o total de setores menos um
+
+  As faixas marcadas como vitais sao recusadas pela camada 1
+  quando se tenta escrever nelas.
+
+setor de boot, campo a campo
+  campo                      offset  bytes valor                  observacao
+  JumpInstruction                 0      3 0x9052EB               salto para o codigo de inicializacao em 0x54
+  OEMID                           3      8 'NTFS    '             a identificacao do sistema de arquivos: vem do CONTEUDO, nao da tabela de particoes
+  BytesPerSector                 11      2 512                    setor logico
+  SectorsPerCluster              13      1 8                      byte cru 0x08: abaixo de 0x80 e a propria quantidade
+  ReservedSectors                14      2 0                      herdado do BPB da FAT; o NTFS exige zero
+  MediaDescriptor                21      1 0xF8                   0xF8 = disco rigido
+  SectorsPerTrack                24      2 63                     geometria CHS, obsoleta: o acesso e por LBA
+  NumberOfHeads                  26      2 255                    geometria CHS, obsoleta
+  HiddenSectors                  28      4 128                    setores antes do volume; o recorte do volume ja cuida disso
+  TotalSectors                   40      8 8060671                do VOLUME, nao do disco; costuma ser o total menos um, porque o ultimo setor guarda a copia deste setor de boot
+  MftClusterNumber               48      8 262144                 LCN do $MFT: a partir daqui todo o resto do volume e encontrado
+  MftMirrClusterNumber           56      8 2                      LCN do $MFTMirr: copia dos primeiros registros da MFT, usada quando a MFT esta ilegivel
+  ClustersPerMftRecord           64      1 1024 bytes             byte cru 0xF6: NEGATIVO significa 2^|v| BYTES, nao clusters
+  ClustersPerIndexBuffer         68      1 4096 bytes             byte cru 0x01: mesma convencao com sinal
+  VolumeSerialNumber             72      8 0xB4081A72081A33B8     o Windows mostra so os 32 bits de baixo: 081A-33B8
+  Checksum                       76      4 0xB4081A72             nao verificado pelo Windows na pratica
+  BootstrapCode                  84    426 (codigo)               o carregador do NTLDR/BOOTMGR: o mesmo papel dos 440 bytes do MBR
+  EndOfSectorMarker             510      2 0xAA55                 0xAA55 em little-endian
+  [codigo de saida: 0]
+OK     [NTFS em GPT] volume monta e decodifica o setor de boot
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1
+\  (16 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+-HS--                2560           35          4 2026-12-01 16:43:29.        2097160    $AttrDef
+-HS--                   0            0          8 2026-12-01 16:43:29.        2097168  r $BadClus
+-HS--              125952       262112          6 2026-12-01 16:43:29.        2097164    $Bitmap
+-HS--                8192            0          7 2026-12-01 16:43:29.        2097166    $Boot
+DHS--                   0            0         11 2026-12-01 16:43:29.        2097174  r $Extend\
+-HS--             8830976       259956          2 2026-12-01 16:43:29.        2097156    $LogFile
+-HS--              262144       262144          0 2026-12-01 16:43:29.        2097152    $MFT
+-HS--                4096            2          1 2026-12-01 16:43:29.        2097154    $MFTMirr
+-HS--                   0            0          9 2026-12-01 16:43:29.        2097170  r $Secure
+-HS--              131072            3         10 2026-12-01 16:43:29.        2097172    $UpCase
+-HS--                   0            0          3 2026-12-01 16:43:29.        2097158  r $Volume
+DHS--                4096           36          5 2026-12-01 16:43:53.        2097162    .\
+----A                  45            0         39 2026-12-01 16:43:50.        2097230  r LEIAME.TXT
+D----                   0            0         42 2026-12-01 16:43:53.        2097236  r PASTA\
+DHS--                   0            0         36 2026-12-01 16:43:45.        2097224  r System Volume Information\
+----A                  12            0         40 2026-12-01 16:43:51.        2097232  r Um nome de arquivo bem comprido para o VFAT.txt
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+OK     [NTFS em GPT] ls lista a raiz gravada pelo Windows
+
+> disco-cli cat \\.\PhysicalDrive1 --particao=1 \LEIAME.TXT
+Gravado pelo Windows para o DiskEditor ler.
+
+  [codigo de saida: 0]
+OK     [NTFS em GPT] cat le o conteudo do arquivo
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1 \PASTA
+\PASTA  (3 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+----A               65536         1433         44 2026-12-01 16:43:52.        2097240    BLOCO1.BIN
+----A               65536         1465         46 2026-12-01 16:43:52.        2097244    BLOCO3.BIN
+----A               65536         1497         48 2026-12-01 16:43:53.        2097248    BLOCO5.BIN
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+OK     [NTFS em GPT] ls entra numa subpasta
+
+> disco-cli buscar \\.\PhysicalDrive1 --texto=Gravado pelo Windows --particao=1 --max=1 --sem-dono
+BUSCAR - texto "Gravado pelo Windows"
+  alvo ..................... \\.\PhysicalDrive1
+  faixa .................... particao 1 (Microsoft basic data)
+  setores .................. 128 a 8060799 (8060672)
+
+#1  LBA 16536, byte 0 do setor  (offset absoluto 8466432 = 0x813000)
+    0000812FF0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+    0000813000  47 72 61 76 61 64 6F 20  70 65 6C 6F 20 57 69 6E  |Gravado pelo Win|
+                ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^  ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^
+    0000813010  64 6F 77 73 20 70 61 72  61 20 6F 20 44 69 73 6B  |dows para o Disk|
+                ^^ ^^ ^^ ^^
+    0000813020  45 64 69 74                                       |Edit|
+
+resumo: 1 ocorrencia(s) - LIMITE atingido, ha mais (use --max=N) em 18432 setores (9.0 MiB) em 1.54 s
+
+O que o numero significa. A busca le SETORES, sem montar nada: acha o
+que o sistema de arquivos mostra e tambem o que ele nao mostra - texto de
+arquivo apagado em cluster livre, o resto de um arquivo antigo no slack
+do ultimo cluster. Com --particao, cada achado responde a pergunta
+inversa (de quem e este setor?), a mesma do mapa de clusters.
+  [codigo de saida: 0]
+OK     [NTFS em GPT] buscar acha o texto do arquivo nos setores
+
+> disco-cli editar \\.\PhysicalDrive1 0 446 00 --escrita --sim
+EDITAR - 1 byte(s) a partir do LBA 0, offset 446
+  setores afetados ......... 0 a 0 (1)
+  offset absoluto .......... 446 (0x1BE)
+  bytes que mudam .......... 0
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 0 a 0 sobrepoem a faixa protegida [0, 1)
+  motivo ................... MBR / setor de particionamento
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [NTFS em GPT] o setor 0 e recusado (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive1 128 3 00 --escrita --sim --particao=1
+EDITAR - 1 byte(s) a partir do LBA 128, offset 3
+  setores afetados ......... 128 a 128 (1)
+  offset absoluto .......... 65539 (0x10003)
+  bytes que mudam .......... 1
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 128 a 128 sobrepoem a faixa protegida [128, 129)
+  motivo ................... setor de boot do NTFS: a unica estrutura de posicao fixa; sem ela nada no volume e localizavel
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [NTFS em GPT] o setor de boot do volume e recusado (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive1 8058752 0 DE AD BE EF --escrita --sim --particao=1
+EDITAR - 4 byte(s) a partir do LBA 8058752, offset 0
+  setores afetados ......... 8058752 a 8058752 (1)
+  offset absoluto .......... 4126081024 (0xF5EF0000)
+  bytes que mudam .......... 4
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+  antes
+  00F5EF0000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  depois
+  00F5EF0000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+
+confirma a gravacao? [s/N] s (--sim)
+
+gravado.
+  anotacao ................. 1, 2026-12-01T13:44:29
+  verificada pelo registro . sim (releitura confere)
+  releitura do meio fisico . 512 bytes, 0 divergente(s)
+  bytes alterados anotados . 4
+  para desfazer ............ disco-cli desfazer \\.\PhysicalDrive1 --escrita --id=1
+
+O que o numero significa. Antes de gravar, o setor inteiro foi lido e
+guardado no registro, com o conteudo novo ao lado: e um JOURNAL, a mesma
+tecnica que o NTFS usa no $LogFile. A gravacao e seguida de releitura e
+comparacao; zero divergentes significa que o meio tem exatamente o que
+foi pedido. A edicao de poucos bytes custou 1 setor(es) inteiro(s),
+porque o setor e a menor unidade que o disco transfere (slide 14).
+  [codigo de saida: 0]
+OK     [NTFS em GPT] editar perto do fim da particao (LBA 8058752) e aceito
+OK     [NTFS em GPT] a regiao mudou
+
+> disco-cli desfazer \\.\PhysicalDrive1 --escrita --sim
+DESFAZER - 1 escrita(s), da mais recente para a mais antiga
+  registro ................. C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+anotacao 1 - 2026-12-01T13:44:29 - LBA 8058752, 1 setor(es), 4 byte(s) alterado(s)
+  no disco agora
+  00F5EF0000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  restaurado do registro
+  00F5EF0000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+  confirma a restauracao desta anotacao? [s/N] s (--sim)
+  restaurado: 512 bytes conferidos no meio fisico, 0 divergente(s)
+  registro: o disco esta como antes da escrita (desfeita)
+
+resumo: 1 de 1 desfeita(s), 0 cancelada(s); 512 bytes conferidos, 0 divergente(s)
+
+O que o numero significa. Desfazer e o ROLLBACK do journal: o conteudo
+anterior de cada setor, guardado antes da gravacao, volta ao disco, da
+escrita mais recente para a mais antiga. Zero divergentes significa que
+o setor voltou a ser, byte a byte, o que era antes da edicao. A recusa
+quando o disco mudou por fora e a mesma cautela de um journal real, que
+so reaplica ou desfaz transacoes cujo estado ele reconhece.
+  [codigo de saida: 0]
+OK     [NTFS em GPT] desfazer devolve a regiao IDENTICA (SHA-256 dos 16 setores)
+
+================ FAT32 em GPT ================
+formatado pelo Windows: GPT, particao 1, FAT32
+particao 1, LBA 128 a 8060799, volume D:
+volume montado em D: (o disco-cli trava ao escrever)
+
+> disco-cli particoes \\.\PhysicalDrive1
+alvo ....................... \\.\PhysicalDrive1
+tamanho .................... 3.84 GiB (8060928 setores de 512 bytes)
+particionamento ............ GPT (com MBR protetor)
+assinatura do disco (MBR) .. 00000000
+MBR protetor ............... presente (tipo 0xEE) - a tabela
+                             verdadeira e a GPT
+
+GPT - cabecalho e conferencia
+  assinatura 'EFI PART' ....... valida
+  revisao ..................... 1.0
+  tamanho do cabecalho ........ 92 bytes
+  GUID do disco ............... 91260EBF-A914-4879-B124-35B2C773261D
+  setores usaveis ............. 34 a 8060894
+  entradas reservadas ......... 128 de 128 bytes cada
+  CRC32 do cabecalho .......... confere (lido 1074DC13, calculado 1074DC13)
+  CRC32 das entradas .......... confere (lido F5D4E1A4, calculado F5D4E1A4)
+  copia de seguranca .......... presente e igual a primaria
+  LBA da copia ................ 8060927
+
+n     inicio (LBA)        setores      tamanho tipo                       sist.arq.    nome
+--- -------------- -------------- ------------ -------------------------- ------------ ----
+1              128        8060672     3.84 GiB Microsoft basic data       FAT32        Basic data partition
+
+espaco fora de qualquer particao (fragmentacao externa do meio)
+  LBA            0           128 setores   64.00 KiB  antes da primeira particao
+  LBA      8060800           128 setores   64.00 KiB  folga final
+  total ..................... 128.00 KiB em 2 lacuna(s)
+
+achados na tabela
+  [info ] LBA 0: entrada 1 e o MBR PROTETOR (tipo 0xEE), que cobre 4294967295 setores a partir do LBA 1: a tabela verdadeira esta na GPT, e este MBR existe apenas para que ferramenta antiga veja o disco como ocupado
+  [ERRO ] LBA 1: particao 1 passa do fim do disco: ultimo setor 4294967295, disco tem 8060928
+  [info ] LBA 0: 1 particoes em 128 entradas reservadas (127 slots com GUID de tipo nulo, isto e, vazios)
+
+ocupacao ................... 3.84 GiB de 3.84 GiB (100.00%) em 1 particao(oes)
+  [codigo de saida: 0]
+OK     [FAT32 em GPT] particoes le a tabela (GPT)
+
+> disco-cli volume \\.\PhysicalDrive1 --particao=1
+sistema de arquivos ........ FAT32
+rotulo ..................... DISKEDTEST
+numero de serie ............ B057-E5D4
+bytes por setor ............ 512
+setores por cluster ........ 8
+bytes por cluster .......... 4096 (4.00 KiB)
+total de setores ........... 8060672
+total de clusters .......... 1005536
+primeiro cluster de dados .. 2 (LBA 16384)
+esquema de alocacao ........ encadeada
+
+traducao de endereco (logico -> fisico)
+  LBA = 16384 + (cluster - 2) x 8
+
+estruturas internas do volume
+  nome                     primeiro LBA        setores vital  descricao
+  setor de boot                       0              1 sim    BPB: o volume se descreve aqui. Sem ele os bytes seguintes sao ruido
+  FSInfo                              1              1 sim    cache de clusters livres e ponta da lista de livres
+  setor de boot de reserva              6              2 sim    copia do setor de boot e do FSInfo: redundancia da propria estrutura
+  FAT1                              672           7856 sim    tabela de alocacao: lista encadeada de clusters e mapa de livres
+  FAT2                             8528           7856 sim    copia de seguranca da propria FAT (BPB_NumFATs = 2)
+  diretorio raiz                  16384              8 nao    cluster 2, 1 cluster(s): na FAT32 a raiz nao tem posicao nem tamanho fixos
+  area de dados                   16384        8044288 nao    1005536 clusters de 4.00 KiB
+
+  As faixas marcadas como vitais sao recusadas pela camada 1
+  quando se tenta escrever nelas.
+
+setor de boot, campo a campo
+  campo                      offset  bytes valor                  observacao
+  BS_jmpBoot                      0      3 0xEB 0x58 0x90         salto para o codigo de inicializacao; EB..90 ou E9....
+  BS_OEMName                      3      8 "MSDOS5.0"             meramente informativo; nao identifica o sistema de arquivos
+  BPB_BytsPerSec                 11      2 512                    tamanho do setor; 512 e o valor historico do PC
+  BPB_SecPerClus                 13      1 8                      setores por CLUSTER (unidade de alocacao) = 4.00 KiB por cluster; potencia de dois, no maximo 128
+  BPB_RsvdSecCnt                 14      2 672                    setores antes da FAT1: setor de boot, FSInfo e as copias
+  BPB_NumFATs                    16      1 2                      copias da tabela de alocacao; 2 e a "copia de seguranca da propria FAT"
+  BPB_RootEntCnt                 17      2 0                      zero na FAT32: a raiz nao tem tamanho fixo, e um arquivo comum
+  BPB_TotSec16                   19      2 0                      zero na FAT32: o total vai em BPB_TotSec32, de 32 bits
+  BPB_Media                      21      1 0xF8                   descritor de midia; 0xF8 = disco fixo, 0xF0 = disquete. O mesmo valor aparece na entrada 0 da FAT
+  BPB_FATSz16                    22      2 0                      zero na FAT32: substituido por BPB_FATSz32
+  BPB_SecPerTrk                  24      2 63                     geometria CHS, legado; o LBA a substituiu
+  BPB_NumHeads                   26      2 255                    geometria CHS, legado
+  BPB_HiddSec                    28      4 128                    setores antes do volume no disco; igual ao LBA inicial da particao
+  BPB_TotSec32                   32      4 8060672                setores do volume = 3.84 GiB
+  BPB_FATSz32                    36      4 7856                   setores de UMA copia da FAT = 3.84 MiB; e o "espaco gasto com o endereco do proximo bloco"
+  BPB_ExtFlags                   40      2 0x0000                 as copias da FAT sao espelhadas em tempo real
+  BPB_FSVer                      42      2 0x0000                 versao da estrutura; 0x0000 e a unica definida
+  BPB_RootClus                   44      4 2                      cluster do diretorio raiz - a FAT32 "aloca o diretorio raiz em qualquer parte do disco"
+  BPB_FSInfo                     48      2 1                      setor do FSInfo, que guarda o cache de clusters livres
+  BPB_BkBootSec                  50      2 6                      copia de seguranca do setor de boot, normalmente o setor 6
+  BS_DrvNum                      64      1 0x80                   unidade para a INT 13h; 0x80 = primeiro disco fixo
+  BS_BootSig                     66      1 0x29                   0x29: os tres campos seguintes sao validos
+  BS_VolID                       67      4 0xB057E5D4             numero de serie do volume, sorteado na formatacao
+  BS_VolLab                      71     11 "NO NAME"              rotulo; o valor autoritativo e a entrada de rotulo do diretorio raiz
+  BS_FilSysType                  82      8 "FAT32"                MERAMENTE INFORMATIVO: o tipo de FAT vem da contagem de clusters, que aqui da 1005536 clusters = FAT32
+  Signature_word                510      2 0xAA55                 0xAA55 obrigatorio, nos dois ultimos bytes do setor
+  (derivado) primeiroSetorDeDados        0      0 16384                  RsvdSecCnt + NumFATs x FATSz32
+  (derivado) setoresDeDados        0      0 8044288                TotSec32 - primeiroSetorDeDados
+  (derivado) contagemDeClusters        0      0 1005536                setoresDeDados / SecPerClus; DECIDE o tipo de FAT
+  (derivado) tipoDeFat            0      0 FAT32                  FAT12 se <= 4084 clusters, FAT16 se <= 65524, FAT32 acima
+  (leitura)                       0    512 512 bytes              tamanho do buffer efetivamente lido do dispositivo
+  [codigo de saida: 0]
+OK     [FAT32 em GPT] volume monta e decodifica o setor de boot
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1
+\  (4 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+DHS--                4096            3 8589934595 2026-12-01 13:45:22           16384    System Volume Information\
+----A                  45            6 8589934596 2026-12-01 13:45:24           16384    LEIAME.TXT
+----A                  12            7 8589934601 2026-12-01 13:45:24           16384    Um nome de arquivo bem comprido para o VFAT.txt
+D----                4096            9 8589934603 2026-12-01 13:45:24           16384    PASTA\
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+OK     [FAT32 em GPT] ls lista a raiz gravada pelo Windows
+
+> disco-cli cat \\.\PhysicalDrive1 --particao=1 \LEIAME.TXT
+Gravado pelo Windows para o DiskEditor ler.
+
+  [codigo de saida: 0]
+OK     [FAT32 em GPT] cat le o conteudo do arquivo
+
+> disco-cli ls \\.\PhysicalDrive1 --particao=1 \PASTA
+\PASTA  (3 entradas)
+
+atributos         tamanho      cluster   registro modificacao            origem (LBA) nome
+----A               65536           26 38654705667 2026-12-01 13:45:26           16440    BLOCO1.BIN
+----A               65536           58 38654705669 2026-12-01 13:45:26           16440    BLOCO3.BIN
+----A               65536           90 38654705671 2026-12-01 13:45:28           16440    BLOCO5.BIN
+
+legenda: x = entrada apagada, r = conteudo residente
+  [codigo de saida: 0]
+OK     [FAT32 em GPT] ls entra numa subpasta
+
+> disco-cli buscar \\.\PhysicalDrive1 --texto=Gravado pelo Windows --particao=1 --max=1 --sem-dono
+BUSCAR - texto "Gravado pelo Windows"
+  alvo ..................... \\.\PhysicalDrive1
+  faixa .................... particao 1 (Microsoft basic data)
+  setores .................. 128 a 8060799 (8060672)
+
+#1  LBA 16544, byte 0 do setor  (offset absoluto 8470528 = 0x814000)
+    0000813FF0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+    0000814000  47 72 61 76 61 64 6F 20  70 65 6C 6F 20 57 69 6E  |Gravado pelo Win|
+                ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^  ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^
+    0000814010  64 6F 77 73 20 70 61 72  61 20 6F 20 44 69 73 6B  |dows para o Disk|
+                ^^ ^^ ^^ ^^
+    0000814020  45 64 69 74                                       |Edit|
+
+resumo: 1 ocorrencia(s) - LIMITE atingido, ha mais (use --max=N) em 18432 setores (9.0 MiB) em 0.81 s
+
+O que o numero significa. A busca le SETORES, sem montar nada: acha o
+que o sistema de arquivos mostra e tambem o que ele nao mostra - texto de
+arquivo apagado em cluster livre, o resto de um arquivo antigo no slack
+do ultimo cluster. Com --particao, cada achado responde a pergunta
+inversa (de quem e este setor?), a mesma do mapa de clusters.
+  [codigo de saida: 0]
+OK     [FAT32 em GPT] buscar acha o texto do arquivo nos setores
+
+> disco-cli editar \\.\PhysicalDrive1 0 446 00 --escrita --sim
+EDITAR - 1 byte(s) a partir do LBA 0, offset 446
+  setores afetados ......... 0 a 0 (1)
+  offset absoluto .......... 446 (0x1BE)
+  bytes que mudam .......... 0
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 0 a 0 sobrepoem a faixa protegida [0, 1)
+  motivo ................... MBR / setor de particionamento
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [FAT32 em GPT] o setor 0 e recusado (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive1 128 3 00 --escrita --sim --particao=1
+EDITAR - 1 byte(s) a partir do LBA 128, offset 3
+  setores afetados ......... 128 a 128 (1)
+  offset absoluto .......... 65539 (0x10003)
+  bytes que mudam .......... 1
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 128 a 128 sobrepoem a faixa protegida [128, 129)
+  motivo ................... setor de boot (BPB)
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [FAT32 em GPT] o setor de boot do volume e recusado (codigo 3)
+
+> disco-cli editar \\.\PhysicalDrive1 8058752 0 DE AD BE EF --escrita --sim --particao=1
+EDITAR - 4 byte(s) a partir do LBA 8058752, offset 0
+  setores afetados ......... 8058752 a 8058752 (1)
+  offset absoluto .......... 4126081024 (0xF5EF0000)
+  bytes que mudam .......... 4
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+  antes
+  00F5EF0000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  depois
+  00F5EF0000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+
+confirma a gravacao? [s/N] s (--sim)
+
+gravado.
+  anotacao ................. 1, 2026-12-01T13:45:29
+  verificada pelo registro . sim (releitura confere)
+  releitura do meio fisico . 512 bytes, 0 divergente(s)
+  bytes alterados anotados . 4
+  para desfazer ............ disco-cli desfazer \\.\PhysicalDrive1 --escrita --id=1
+
+O que o numero significa. Antes de gravar, o setor inteiro foi lido e
+guardado no registro, com o conteudo novo ao lado: e um JOURNAL, a mesma
+tecnica que o NTFS usa no $LogFile. A gravacao e seguida de releitura e
+comparacao; zero divergentes significa que o meio tem exatamente o que
+foi pedido. A edicao de poucos bytes custou 1 setor(es) inteiro(s),
+porque o setor e a menor unidade que o disco transfere (slide 14).
+  [codigo de saida: 0]
+OK     [FAT32 em GPT] editar perto do fim da particao (LBA 8058752) e aceito
+OK     [FAT32 em GPT] a regiao mudou
+
+> disco-cli desfazer \\.\PhysicalDrive1 --escrita --sim
+DESFAZER - 1 escrita(s), da mais recente para a mais antiga
+  registro ................. C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+anotacao 1 - 2026-12-01T13:45:29 - LBA 8058752, 1 setor(es), 4 byte(s) alterado(s)
+  no disco agora
+  00F5EF0000  DE AD BE EF 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+  restaurado do registro
+  00F5EF0000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+              ^^ ^^ ^^ ^^
+  confirma a restauracao desta anotacao? [s/N] s (--sim)
+  restaurado: 512 bytes conferidos no meio fisico, 0 divergente(s)
+  registro: o disco esta como antes da escrita (desfeita)
+
+resumo: 1 de 1 desfeita(s), 0 cancelada(s); 512 bytes conferidos, 0 divergente(s)
+
+O que o numero significa. Desfazer e o ROLLBACK do journal: o conteudo
+anterior de cada setor, guardado antes da gravacao, volta ao disco, da
+escrita mais recente para a mais antiga. Zero divergentes significa que
+o setor voltou a ser, byte a byte, o que era antes da edicao. A recusa
+quando o disco mudou por fora e a mesma cautela de um journal real, que
+so reaplica ou desfaz transacoes cujo estado ele reconhece.
+  [codigo de saida: 0]
+OK     [FAT32 em GPT] desfazer devolve a regiao IDENTICA (SHA-256 dos 16 setores)
+
+================ exFAT em MBR ================
+formatado pelo Windows: MBR, particao 1, exFAT
+particao 1, LBA 128 a 8060927, volume D:
+volume montado em D: (o disco-cli trava ao escrever)
+
+> disco-cli particoes \\.\PhysicalDrive1
+alvo ....................... \\.\PhysicalDrive1
+tamanho .................... 3.84 GiB (8060928 setores de 512 bytes)
+particionamento ............ MBR
+assinatura do disco (MBR) .. 3DC1EFC7
+
+n     inicio (LBA)        setores      tamanho tipo                       sist.arq.    nome
+--- -------------- -------------- ------------ -------------------------- ------------ ----
+1              128        8060800     3.84 GiB NTFS / exFAT / HPFS        exFAT        
+
+espaco fora de qualquer particao (fragmentacao externa do meio)
+  LBA            0           128 setores   64.00 KiB  antes da primeira particao
+  total ..................... 64.00 KiB em 1 lacuna(s)
+
+ocupacao ................... 3.84 GiB de 3.84 GiB (100.00%) em 1 particao(oes)
+  [codigo de saida: 0]
+OK     [exFAT em MBR] particoes le a tabela (MBR)
+
+> disco-cli volume \\.\PhysicalDrive1 --particao=1
+erro: a particao 1 nao pode ser montada: o volume e exFAT (o setor de boot se anuncia como 'EXFAT   '). O programa reconhece o exFAT, mas nao o interpreta: ele usa um bitmap de alocacao e entradas de diretorio de 32 bytes em conjuntos, diferentes da FAT32. Os setores podem ser lidos em hexadecimal e com 'buscar'; navegar por diretorios, so em FAT32 e NTFS
+  [codigo de saida: 2]
+OK     [exFAT em MBR] volume recusa e diz que e exFAT (codigo 2, sem travar)
+
+> disco-cli buscar \\.\PhysicalDrive1 --texto=Gravado pelo Windows --particao=1 --max=1 --sem-dono
+BUSCAR - texto "Gravado pelo Windows"
+  alvo ..................... \\.\PhysicalDrive1
+  faixa .................... particao 1 (NTFS / exFAT / HPFS)
+  setores .................. 128 a 8060927 (8060800)
+
+#1  LBA 1664, byte 0 do setor  (offset absoluto 851968 = 0xD0000)
+    00000CFFF0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+    00000D0000  47 72 61 76 61 64 6F 20  70 65 6C 6F 20 57 69 6E  |Gravado pelo Win|
+                ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^  ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^
+    00000D0010  64 6F 77 73 20 70 61 72  61 20 6F 20 44 69 73 6B  |dows para o Disk|
+                ^^ ^^ ^^ ^^
+    00000D0020  45 64 69 74                                       |Edit|
+
+resumo: 1 ocorrencia(s) - LIMITE atingido, ha mais (use --max=N) em 2048 setores (1.0 MiB) em 0.17 s
+
+O que o numero significa. A busca le SETORES, sem montar nada: acha o
+que o sistema de arquivos mostra e tambem o que ele nao mostra - texto de
+arquivo apagado em cluster livre, o resto de um arquivo antigo no slack
+do ultimo cluster. Com --particao, cada achado responde a pergunta
+inversa (de quem e este setor?), a mesma do mapa de clusters.
+  [codigo de saida: 0]
+OK     [exFAT em MBR] buscar acha o texto do arquivo nos setores
+
+> disco-cli editar \\.\PhysicalDrive1 0 446 00 --escrita --sim
+EDITAR - 1 byte(s) a partir do LBA 0, offset 446
+  setores afetados ......... 0 a 0 (1)
+  offset absoluto .......... 446 (0x1BE)
+  bytes que mudam .......... 0
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 0 a 0 sobrepoem a faixa protegida [0, 1)
+  motivo ................... MBR / setor de particionamento
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [exFAT em MBR] o setor 0 e recusado (codigo 3)
+
+================ FAT16 em MBR ================
+formatado pelo Windows: MBR, particao 1, FAT
+particao 1, LBA 128 a 3072127, volume D:
+volume montado em D: (o disco-cli trava ao escrever)
+
+> disco-cli particoes \\.\PhysicalDrive1
+alvo ....................... \\.\PhysicalDrive1
+tamanho .................... 3.84 GiB (8060928 setores de 512 bytes)
+particionamento ............ MBR
+assinatura do disco (MBR) .. 3DC1EFCC
+
+n     inicio (LBA)        setores      tamanho tipo                       sist.arq.    nome
+--- -------------- -------------- ------------ -------------------------- ------------ ----
+1              128        3072000     1.46 GiB FAT16 (LBA)                FAT16        
+
+espaco fora de qualquer particao (fragmentacao externa do meio)
+  LBA            0           128 setores   64.00 KiB  antes da primeira particao
+  LBA      3072128       4988800 setores    2.38 GiB  folga final
+  total ..................... 2.38 GiB em 2 lacuna(s)
+
+ocupacao ................... 1.46 GiB de 3.84 GiB (38.11%) em 1 particao(oes)
+  [codigo de saida: 0]
+OK     [FAT16 em MBR] particoes le a tabela (MBR)
+
+> disco-cli volume \\.\PhysicalDrive1 --particao=1
+erro: a particao 1 nao pode ser montada: o volume e FAT16 (decidido pela contagem de clusters, como manda a especificacao). O programa interpreta so a FAT32: no FAT12/16 a raiz e uma area fixa logo depois das FATs, e nao uma cadeia de clusters, e as entradas da FAT tem 12 ou 16 bits. Os setores podem ser lidos em hexadecimal e com 'buscar'
+  [codigo de saida: 2]
+OK     [FAT16 em MBR] volume recusa e diz que e FAT16 (codigo 2, sem travar)
+
+> disco-cli buscar \\.\PhysicalDrive1 --texto=Gravado pelo Windows --particao=1 --max=1 --sem-dono
+BUSCAR - texto "Gravado pelo Windows"
+  alvo ..................... \\.\PhysicalDrive1
+  faixa .................... particao 1 (FAT16 (LBA))
+  setores .................. 128 a 3072127 (3072000)
+
+#1  LBA 672, byte 0 do setor  (offset absoluto 344064 = 0x54000)
+    0000053FF0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+    0000054000  47 72 61 76 61 64 6F 20  70 65 6C 6F 20 57 69 6E  |Gravado pelo Win|
+                ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^  ^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^
+    0000054010  64 6F 77 73 20 70 61 72  61 20 6F 20 44 69 73 6B  |dows para o Disk|
+                ^^ ^^ ^^ ^^
+    0000054020  45 64 69 74                                       |Edit|
+
+resumo: 1 ocorrencia(s) - LIMITE atingido, ha mais (use --max=N) em 2048 setores (1.0 MiB) em 0.16 s
+
+O que o numero significa. A busca le SETORES, sem montar nada: acha o
+que o sistema de arquivos mostra e tambem o que ele nao mostra - texto de
+arquivo apagado em cluster livre, o resto de um arquivo antigo no slack
+do ultimo cluster. Com --particao, cada achado responde a pergunta
+inversa (de quem e este setor?), a mesma do mapa de clusters.
+  [codigo de saida: 0]
+OK     [FAT16 em MBR] buscar acha o texto do arquivo nos setores
+
+> disco-cli editar \\.\PhysicalDrive1 0 446 00 --escrita --sim
+EDITAR - 1 byte(s) a partir do LBA 0, offset 446
+  setores afetados ......... 0 a 0 (1)
+  offset absoluto .......... 446 (0x1BE)
+  bytes que mudam .......... 0
+  registro de desfazer ..... C:\ProgramData\DiskEditor\PhysicalDrive1.desfazer.txt
+
+RECUSADO: os setores 0 a 0 sobrepoem a faixa protegida [0, 1)
+  motivo ................... MBR / setor de particionamento
+Os bits de protecao da faixa negam a escrita, como o bit W de uma
+pagina somente leitura: a tentativa e recusada pela camada 1, nao
+apenas desaconselhada na tela. Nada foi gravado.
+  [codigo de saida: 3]
+OK     [FAT16 em MBR] o setor 0 e recusado (codigo 3)
+
+pendrive devolvido em FAT32 (MBR), rotulo DISKEDITOR
+
+================ resumo ================
+FAT32 em MBR   11/11 OK
+NTFS em MBR    11/11 OK
+NTFS em GPT    11/11 OK
+FAT32 em GPT   11/11 OK
+exFAT em MBR   4/4 OK
+FAT16 em MBR   4/4 OK
+
+== fim: 0 falha(s). Log em C:\Users\henri\Documents\diskeditor\teste-formatos.log

@@ -184,18 +184,11 @@ int comandoEditar(const Argumentos& argsOriginais) {
         throw std::runtime_error("a pilha montada nao tem registro de desfazer: a escrita nao "
                                  "seria reversivel, e por isso nao e feita");
     }
-    // A tabela de particoes e protegida SEMPRE, com ou sem --particao: sem
-    // isto, `editar disco.img 0 ...` gravava no MBR sem recusa nenhuma, embora
-    // a GUI ja o protegesse. A lista de faixas e a mesma da GUI (camada 2).
-    for (auto& faixa : faixasDoParticionamento(lerTabelaDeParticoes(*pilha.topo),
-                                               pilha.topo->totalDeSetores())) {
-        pilha.desfazer->protegerFaixa(std::move(faixa));
-    }
-    // Com --particao, o sistema de arquivos e montado so para que as suas
-    // estruturas vitais entrem na tabela de protecao da camada 1.
-    if (args.temOpcao("particao") || args.temOpcao("p")) {
-        (void)montarDaLinhaDeComando(args, pilha);
-    }
+    // A tabela de particoes e protegida SEMPRE, com ou sem --particao (sem
+    // isto, `editar disco.img 0 ...` gravava no MBR); com --particao, ou num
+    // alvo sem tabela de particoes, tambem as estruturas do sistema de
+    // arquivos. A lista de faixas e a mesma da GUI (camada 2).
+    protegerEstruturasVitais(args, pilha);
     if (registroExiste(args)) pilha.desfazer->carregarRegistro();
 
     const auto bps = pilha.topo->bytesPorSetor();
@@ -354,13 +347,7 @@ int comandoDesfazer(const Argumentos& argsOriginais) {
     // a mao tambem passaria por baixo, e por isso quem confirma precisa saber
     // que aquela restauracao toca uma estrutura vital.
     try {
-        for (auto& faixa : faixasDoParticionamento(lerTabelaDeParticoes(*pilha.topo),
-                                                   pilha.topo->totalDeSetores())) {
-            pilha.desfazer->protegerFaixa(std::move(faixa));
-        }
-        if (args.temOpcao("particao") || args.temOpcao("p")) {
-            (void)montarDaLinhaDeComando(args, pilha);
-        }
+        protegerEstruturasVitais(args, pilha);
     } catch (const ErroDeEstrutura&) {
         // Sem tabela ou volume legivel nao ha faixa a avisar; o desfazer segue.
     }

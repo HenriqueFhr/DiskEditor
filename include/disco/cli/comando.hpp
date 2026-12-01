@@ -97,6 +97,13 @@ struct VolumeAberto {
 [[nodiscard]] VolumeAberto montarDaLinhaDeComando(const Argumentos& args,
                                                   const PilhaDeDispositivos& pilha);
 
+/// Registra no registro de desfazer TUDO o que a escrita nao pode tocar: a
+/// tabela de particoes, sempre; as estruturas do sistema de arquivos da
+/// particao de --particao=N; e, num alvo SEM tabela de particoes
+/// (superfloppy), as do volume que ocupa o alvo inteiro. Usada por todo
+/// comando que grava (editar, desfazer para avisar, eventos --escrever).
+void protegerEstruturasVitais(const Argumentos& args, const PilhaDeDispositivos& pilha);
+
 /// Hexdump no formato classico: deslocamento, 16 bytes, coluna de texto.
 [[nodiscard]] std::string formatarHexdump(const std::vector<std::byte>& dados,
                                           std::uint64_t offsetInicial = 0,

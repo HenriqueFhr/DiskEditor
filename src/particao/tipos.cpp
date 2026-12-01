@@ -48,6 +48,35 @@ const char* nomeDoPalpite(PalpiteDeSistemaDeArquivos p) {
     return "desconhecido";
 }
 
+std::string explicacaoDeNaoMontavel(PalpiteDeSistemaDeArquivos p) {
+    switch (p) {
+        case PalpiteDeSistemaDeArquivos::BitLocker:
+            return explicacaoDoBitLocker();
+        case PalpiteDeSistemaDeArquivos::ExFat:
+            return "o volume e exFAT (o setor de boot se anuncia como 'EXFAT   '). O "
+                   "programa reconhece o exFAT, mas nao o interpreta: ele usa um bitmap de "
+                   "alocacao e entradas de diretorio de 32 bytes em conjuntos, diferentes "
+                   "da FAT32. Os setores podem ser lidos em hexadecimal e com 'buscar'; "
+                   "navegar por diretorios, so em FAT32 e NTFS";
+        case PalpiteDeSistemaDeArquivos::Fat12:
+        case PalpiteDeSistemaDeArquivos::Fat16:
+            return std::string("o volume e ") + nomeDoPalpite(p) +
+                   " (decidido pela contagem de clusters, como manda a especificacao). O "
+                   "programa interpreta so a FAT32: no FAT12/16 a raiz e uma area fixa logo "
+                   "depois das FATs, e nao uma cadeia de clusters, e as entradas da FAT tem "
+                   "12 ou 16 bits. Os setores podem ser lidos em hexadecimal e com 'buscar'";
+        case PalpiteDeSistemaDeArquivos::Ext2Ext3Ext4:
+            return "o volume e ext2/ext3/ext4: o programa le SOMENTE o superbloco (use o "
+                   "comando 'superbloco')";
+        case PalpiteDeSistemaDeArquivos::LinuxSwap:
+            return "a area e swap do Linux: memoria virtual paginada, sem sistema de arquivos";
+        case PalpiteDeSistemaDeArquivos::SemFormatacao:
+            return "o inicio do volume esta zerado: a area nao foi formatada";
+        default:
+            return {};
+    }
+}
+
 std::string explicacaoDoBitLocker() {
     return "o volume esta cifrado com BitLocker (o setor de boot se anuncia como "
            "'-FVE-FS-' ou traz o GUID do BitLocker). Os setores existem e podem ser "

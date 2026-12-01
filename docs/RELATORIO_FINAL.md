@@ -51,7 +51,7 @@ tópico da ementa ao código e ao comando que o demonstra.
 |---|---|---|
 | Linguagem e interface | C++20; interface gráfica de painéis sobre Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
 | Executáveis | `disco-cli.exe` (30 comandos) e `diskeditor.exe` (14 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 14 arquivos `src/ui/painel_*.cpp` |
-| Testes | **429 casos em 22 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas, e outro (`teste_cli`) roda o próprio `disco-cli` | `ctest` (22/22) e a linha `OK  N casos` de cada executável |
+| Testes | **435 casos em 22 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas, e outro (`teste_cli`) roda o próprio `disco-cli` | `ctest` (22/22) e a linha `OK  N casos` de cada executável |
 | Base didática | 117 tópicos em 17 unidades: 106 dos slides e 11 de extensão declarada | última linha de `disco-cli didatico --ementa` (com a religação dos slides 05, 10 e 17 descrita abaixo) |
 | Avisos de compilação | nenhum aviso do compilador (só um aviso do CMake na configuração) | log da compilação |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
@@ -1144,7 +1144,7 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 
 | Afirmação | Situação |
 |---|---|
-| 429 casos passam (22 executáveis, com as pendências, o acabamento, a busca, o `gravar` e a validação final) | **Verificado** em 01/12, `ctest` sequencial; 360 no `master` (`41f773e`) em 10/11 |
+| 435 casos passam (22 executáveis, com as pendências, o acabamento, a busca, o `gravar` e a validação final) | **Verificado** em 01/12, `ctest` sequencial; 360 no `master` (`41f773e`) em 10/11 |
 | Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 01/12**, com 403 casos em 21 executáveis: 10 de 10 rodadas sem falha (antes, em 03/11, com 245) |
 | Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** em 10/11; a execução de 80 000 casos é do autor da revisão e não foi repetida |
 | Os casos de `teste_seguranca` falhavam antes da correção | **Afirmado no commit `b2ba751`**; não repetido aqui |
@@ -1169,13 +1169,23 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 | Confirmação do desfazer na GUI (modal) | **Verificado na tela** (01/12), numa `.img`: "cancelar" não grava, "restaurar" desfaz |
 | `buscar` e `gravar` | **Verificado** em `.img` (01/12): achado com o dono do setor, texto de arquivo apagado em cluster livre, gravação no slack invisível ao `cat` e achada pela busca, desfazer com SHA-256 original |
 | Journal da GUI gravado em arquivo | **Verificado na tela** (10/11): editar e gravar pela GUI, fechar, reabrir, "desfazer a última", SHA-256 original |
-| NTFS e GPT | **Só sobre estruturas fabricadas** nos testes |
-| Ler a GPT, a partição EFI e o `C:` deste PC | **Não feito**: exige administrador |
-| Escrever em pendrive ou VHD | **Não feito** |
+| NTFS e GPT | **Verificados em volumes criados pelo Windows** (01/12/2026): o pendrive formatado em NTFS/FAT32 sobre MBR e GPT, e o disco do sistema |
+| Ler a GPT, a partição EFI e o `C:` deste PC | **Verificado** (01/12/2026, somente leitura): GPT com os dois CRC32 conferindo, 6 partições, EFI (FAT32) e `C:` (NTFS, 216,77 GiB) montados e listados |
+| Escrever em pendrive ou VHD | **Verificado em pendrive real** (01/12/2026, Kingston DataTraveler 3,84 GiB, formatado pelo próprio Windows): FAT32 e NTFS, em MBR e em GPT - leitura, busca, recusas (setor 0, setor de boot, FAT1), editar → desfazer com SHA-256 idêntico, registro de desfazer com dono Administradores; exFAT e FAT16 reconhecidos e recusados com explicação. Evidência em `docs/evidencias/`. VHD não testado |
 
-> **PENDENTE: teste em alvo físico.** O script `scripts/teste-alvo-fisico.ps1`
-> (commit `2951ec9`) está no `master`, mas **ainda não foi executado**. Ele
-> exige uma janela de administrador e faz, nesta ordem: cria um VHD de 256 MiB
+> **Teste em alvo físico: FEITO em 01/12/2026, num pendrive** (o VHD não foi
+> usado). Além do roteiro abaixo, `scripts/teste-formatos.ps1` formatou o
+> pendrive pelo Windows em FAT32 e NTFS (MBR e GPT), exFAT e FAT16: 52 de 52
+> conferências OK; o `teste-alvo-fisico.ps1 -Rapido` deu 17 de 17, e leu o
+> disco do sistema. O hardware real achou quatro defeitos, todos corrigidos
+> com teste: (1) escrita crua em volume montado é negada pelo Windows - o
+> programa passou a travar e desmontar o volume (FSCTL_LOCK_VOLUME); (2) o
+> setor de boot de um superfloppy do Windows era lido como MBR ("partição" de
+> 913 GiB) e a FAT ficava sem proteção; (3) o MBR protetor com 0xFFFFFFFF
+> setores saía como erro; (4) o nome de partição GPT gravado em ASCII pelo
+> fabricante saía ilegível. Logs em `docs/evidencias/`. O roteiro original:
+> o script `scripts/teste-alvo-fisico.ps1`
+> (commit `2951ec9`) > exige uma janela de administrador e faz, nesta ordem: cria um VHD de 256 MiB
 > particionado e formatado em FAT32 **pelo próprio Windows** (um produtor
 > independente das fábricas do projeto, o que responde ao risco da seção 5.2);
 > grava arquivos com nome longo, apagado e fragmentado; põe o disco offline;
@@ -1192,12 +1202,16 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 
 Em ordem de importância para a avaliação:
 
-1. **Nenhum alvo físico foi lido com privilégio nem escrito.** Toda escrita
-   verificada foi em `.img`. A leitura do disco do PC exige administrador, que
-   não estava disponível na sessão de desenvolvimento (seção 5.4).
-2. **Fábrica e leitor do mesmo autor.** NTFS, GPT e a FAT32 da imagem do
-   Raspberry Pi só foram lidos sobre estruturas fabricadas pelo projeto. A
-   exceção é o superbloco ext4, conferido contra um gerado pelo `mke2fs` real.
+1. **Alvo físico: um pendrive e o disco do sistema, e não um VHD.** Desde
+   01/12/2026 a escrita foi verificada num pendrive real, formatado pelo
+   Windows em FAT32 e NTFS sobre MBR e GPT, e o disco do sistema foi lido em
+   somente leitura (seção 5.4). Não foram testados: VHD, pendrive arrancado
+   durante a escrita (só simulado) e o SHA-256 do pendrive inteiro (o teste
+   conferiu o da região editada).
+2. **Fábrica e leitor do mesmo autor - agora só em parte.** NTFS, FAT32 e
+   GPT foram conferidos contra volumes criados pelo Windows (01/12/2026). A
+   FAT32 da imagem do Raspberry Pi continua lida só sobre a fábrica do
+   projeto; o superbloco ext4 é conferido contra um do `mke2fs` real.
 3. **Preempção, suspensão e cancelamento cooperativos** no
    `GerenciadorDeTarefas`; não há salvamento de contexto em modo usuário.
 4. **O escalonador de CPU é simulado**, por decisão de projeto; a ponte com o
