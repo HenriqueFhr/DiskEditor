@@ -35,7 +35,7 @@ Conferido no `master`, commit `317f99a`, compilado numa *worktree* separada
 
 ## 2. O que está pronto e verificado
 
-**422 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
+**425 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
 painéis na GUI e 117 tópicos no modo didático (106 dos slides, 11 de extensão).
 Os 62 casos, os comandos `hash`, `buscar` e `gravar`, o painel do vetor de
 eventos e os dois tópicos de 01/12 vieram das pendências P1 a P3
@@ -145,6 +145,27 @@ abaixo); **ainda não commitados** quando esta linha foi escrita.
   "confirmar desfazer" foram **conferidos na tela** numa `.img`: a GUI é
   `asInvoker` e não pede elevação (as notas de antes dizendo que pedia
   estavam erradas).
+- **01/12, validação final** (depois do commit `e68c2ef`), quatro defeitos
+  achados e corrigidos, cada um com teste:
+  1. o registro de desfazer era regravado com `trunc` **sem conferir a
+     escrita** (desde o write-ahead, `c3641ba`): com disco cheio, ficava
+     cortado, `salvar()` terminava "bem" e o setor era gravado sem desfazer;
+     uma queda no meio apagava também as anotações antigas. Agora é gravado
+     em `<registro>.novo`, conferido e trocado de uma vez (`rename`);
+  2. `gravar --offset=-2` dizia "gravado" sem gravar: o negativo virava
+     2^64 - 2 e a soma `offset + tamanho` dava a volta. A CLI recusa
+     negativo, e o `escrever` do FAT32 e do NTFS deixou de somar (no NTFS
+     residente a soma calculava um destino errado dentro do registro MFT);
+  3. o diário copiava a linha de comando inteira, com os bytes do `editar` e
+     o texto do `gravar`/`buscar` - contra a regra do próprio diário. Agora
+     vai o comando, o alvo, a contagem dos demais argumentos e o tamanho do
+     `--texto`;
+  4. o `gravar` sugeria `desfazer --tudo`, que desfaria também escritas
+     antigas sem relação; agora sugere `--id=N` por anotação.
+  Conferidos sem defeito: camadas (nenhum acesso ao alvo fora da camada 1),
+  zero aviso, busca na fronteira entre blocos, ACL da pasta protegida,
+  detecção de BitLocker. Exceção registrada: o estado do diário é global
+  (`diario.hpp` explica por quê).
 
 ## 4. O que falta
 

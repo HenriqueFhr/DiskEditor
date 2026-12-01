@@ -12,7 +12,7 @@
 //  * a lista de faixas protegidas e a MATRIZ DE BITS DE PROTECAO R/W da
 //    unidade de gerencia de memoria, aplicada a faixas de LBA em vez de
 //    paginas. Quem recusa a escrita e a camada 1, nao esta tela: a interface
-//    apenas mostra qual faixa recusaria o quê.
+//    apenas mostra qual faixa recusaria o que.
 //
 // Custo de desenho: a lista de anotacoes tem teto por configuracao
 // (`limiteDeAnotacoes`), e o hexdump mostrado e o das linhas que de fato

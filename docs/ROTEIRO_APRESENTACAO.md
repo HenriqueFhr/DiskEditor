@@ -15,7 +15,7 @@ Explicação de fundo para cada tópico: `docs/GUIA_DO_PROJETO.md`.
 
 ```powershell
 cd C:\Users\henri\Documents\diskeditor
-.\compilar.ps1 -Testar                        # 22 executáveis OK, 422 casos
+.\compilar.ps1 -Testar                        # 22 executáveis OK, 425 casos
 mkdir C:\Users\henri\demo -Force; cd C:\Users\henri\demo
 Remove-Item demo.img, demo.img.desfazer.txt, rpi.img -ErrorAction SilentlyContinue
 $C = "C:\Users\henri\Documents\diskeditor\build\disco-cli.exe"
@@ -96,7 +96,7 @@ reserva para perguntas.
   desfazer **é** um journal, e o deadlock acontece entre recursos reais do
   programa."
 - "Os números: C++20, sem biblioteca além da de interface gráfica, dois executáveis estáticos,
-  30 comandos e 422 casos de teste."
+  30 comandos e 425 casos de teste."
 
 ---
 
@@ -588,7 +588,7 @@ soma de verificacao ........ confere (crc32c)
     leitura é recusada, em vez de devolver bytes errados."
 - "**Como sei que o leitor está certo sem o disco real?** Fabrico FAT32 e NTFS
   byte a byte, com casos difíceis: fixup, data run com deslocamento negativo,
-  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 422
+  arquivo esparso, nome longo, apagado. E leio com o próprio leitor: são 425
   casos. Para o ext4, comparo com um superbloco gravado pelo `mke2fs` real. E
   um fuzzer muta as estruturas para provar que bytes forjados são recusados,
   e não derrubam o programa: ele achou nove defeitos, todos corrigidos."

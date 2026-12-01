@@ -486,7 +486,10 @@ void VolumeFAT32::escrever(const EntradaDeDiretorio& entrada, std::uint64_t offs
     // ALOCADO, nao o tamanho do arquivo: escrever no slack e legitimo e e uma
     // das demonstracoes do trabalho.
     if (dados.empty()) return;
-    if (offset + dados.size() > alocado) {
+    // Sem somar offset + tamanho: com um offset perto de 2^64 a soma dava a
+    // volta, passava por esta conferencia e a escrita era descartada em
+    // silencio pelo laco abaixo, como se tivesse acontecido.
+    if (offset > alocado || dados.size() > alocado - offset) {
         throw EscritaNegada(
             "a escrita (offset " + dec(offset) + " + " + dec(dados.size()) +
             " bytes) passa do espaco alocado do arquivo (" + dec(alocado) +

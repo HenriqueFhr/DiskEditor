@@ -770,7 +770,10 @@ void VolumeNTFS::escrever(const EntradaDeDiretorio& entrada, std::uint64_t offse
         // verdadeiros no fim de cada setor, e o NTFS espera encontrar ali o
         // numero de sequencia. Gravar sem isso deixaria o registro invalido
         // para o proprio sistema operacional.
-        if (offset + dados.size() > atributo->tamanhoDoConteudo) {
+        // Sem somar offset + tamanho (a soma pode dar a volta em 64 bits e,
+        // aqui, calcular um destino errado DENTRO do registro MFT).
+        if (offset > atributo->tamanhoDoConteudo ||
+            dados.size() > atributo->tamanhoDoConteudo - offset) {
             throw EscritaNegada(
                 "a escrita (offset " + dec(offset) + " + " + dec(dados.size()) +
                 " bytes) passa do conteudo residente de '" + entrada.nome + "' (" +
@@ -810,7 +813,7 @@ void VolumeNTFS::escrever(const EntradaDeDiretorio& entrada, std::uint64_t offse
     // space do ultimo cluster e legitimo, e e uma das demonstracoes do
     // trabalho. Passar disso exigiria alocar cluster novo e atualizar $Bitmap,
     // $MFT e $LogFile de forma consistente - uma transacao fora do escopo.
-    if (offset + dados.size() > coberto) {
+    if (offset > coberto || dados.size() > coberto - offset) {
         throw EscritaNegada(
             "a escrita (offset " + dec(offset) + " + " + dec(dados.size()) +
             " bytes) passa do espaco alocado de '" + entrada.nome + "' (" +

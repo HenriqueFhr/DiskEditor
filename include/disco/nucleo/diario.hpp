@@ -25,6 +25,12 @@
 //    ligam, os testes nao - e nenhum teste suja o diario do usuario.
 //  * Nunca lanca. Falhar ao registrar nao pode derrubar a operacao que esta
 //    sendo registrada.
+//  * EXCECAO DECLARADA a convencao "sem variavel global mutavel"
+//    (ARQUITETURA.md, secao 8): o estado do diario (arquivo, porta, limite)
+//    e global ao processo, atras de uma trava. A alternativa - passar um
+//    diario por parametro da camada 4 ate a 1 - mudaria a assinatura de
+//    toda a pilha de dispositivos so para registrar texto. O estado e
+//    escrito uma vez, em `iniciar`, pelo executavel; a biblioteca so le.
 //  * Rotacao por tamanho: passando do limite, o arquivo vira "<nome>.1" (o
 //    anterior e descartado) e um novo comeca. CLI e GUI podem escrever ao
 //    mesmo tempo: cada linha e acrescentada com o arquivo aberto e fechado na

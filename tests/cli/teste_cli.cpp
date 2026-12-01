@@ -266,6 +266,28 @@ int main(int argc, char** argv) {
             CONFERE_IGUAL(shaDoArquivo(imagem), original);
         }
 
+        PROVA("gravar com --offset negativo: codigo 2, e nao 'gravado' sem gravar") {
+            const auto r = rodar("gravar " + aspas(imagem) + " " + caminho +
+                                 " --texto=ABCDEFGH --offset=-2 --particao=1 --escrita --sim");
+            CONFERE_IGUAL(r.codigo, 2);
+            CONFERE(r.saida.find("negativo") != std::string::npos);
+            CONFERE(r.saida.find("gravado.") == std::string::npos);
+            CONFERE_IGUAL(shaDoArquivo(imagem), original);
+        }
+
+        PROVA("gravar sugere desfazer por --id, e nao --tudo") {
+            // Uma escrita antiga, sem relacao, antes da gravacao.
+            CONFERE_IGUAL(
+                rodar("editar " + aspas(imagem) + " " + livre + " 0 CAFE --escrita --sim").codigo, 0);
+            const auto r = rodar("gravar " + aspas(imagem) + " " + caminho +
+                                 " --texto=XYZ --particao=1 --escrita --sim");
+            CONFERE_IGUAL(r.codigo, 0);
+            CONFERE(r.saida.find("--id=") != std::string::npos);
+            CONFERE(r.saida.find("--tudo") == std::string::npos);
+            CONFERE_IGUAL(rodar("desfazer " + aspas(imagem) + " --escrita --sim --tudo").codigo, 0);
+            CONFERE_IGUAL(shaDoArquivo(imagem), original);
+        }
+
         PROVA("gravar cancelado: codigo 1; gravar sem --escrita: codigo 2") {
             CONFERE_IGUAL(rodar("gravar " + aspas(imagem) + " " + caminho +
                                 " --texto=NAO --particao=1 --escrita", "n\n").codigo,
@@ -302,6 +324,13 @@ int main(int argc, char** argv) {
         CONFERE(texto.find("desfeita: LBA " + livre) != std::string::npos);
         CONFERE(texto.find("SHA-256 " + original) != std::string::npos);
         CONFERE(texto.find("DE AD BE EF") == std::string::npos);
+        // Nem pela linha de comando: os bytes do `editar` e o texto do
+        // `gravar` entravam no diario, copiados do argv, ate 01/12.
+        CONFERE(texto.find("DEADBEEF") == std::string::npos);
+        CONFERE(texto.find("CAFE") == std::string::npos);
+        CONFERE(texto.find("GRAVADO-PELO-TESTE") == std::string::npos);
+        CONFERE(texto.find("--texto=<") != std::string::npos);
+        CONFERE(texto.find("argumento(s)") != std::string::npos);
     }
 
     fs::remove(imagem);

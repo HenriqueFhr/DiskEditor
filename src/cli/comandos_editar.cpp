@@ -557,7 +557,15 @@ int comandoGravar(const Argumentos& argsOriginais) {
     if (dados.empty()) {
         throw std::invalid_argument("nada a gravar: use --texto=TEXTO, bytes em hex ou --de=arquivo");
     }
-    const auto offset = static_cast<std::uint64_t>(args.opcaoNumero("offset", 0));
+    // Negativo e recusado aqui: convertido para 64 bits sem sinal, -2 virava
+    // 18446744073709551614, a soma offset + tamanho dava a volta e passava
+    // pelas conferencias - o comando dizia "gravado" sem gravar nada.
+    const long long offsetPedido = args.opcaoNumero("offset", 0);
+    if (offsetPedido < 0) {
+        throw std::invalid_argument("--offset nao pode ser negativo (" +
+                                    std::to_string(offsetPedido) + ")");
+    }
+    const auto offset = static_cast<std::uint64_t>(offsetPedido);
 
     const auto pilha = abrirAlvo(args);
     if (pilha.desfazer == nullptr) {
@@ -585,8 +593,9 @@ int comandoGravar(const Argumentos& argsOriginais) {
     // Escrita no lugar: nao pode passar do espaco ALOCADO (o sistema de
     // arquivos tambem recusa, mas aqui a recusa vem antes da confirmacao, com
     // codigo 2 - o 3 e so para faixa protegida).
-    if (!entrada->residente &&
-        offset + dados.size() > entrada->tamanhoAlocadoEmBytes) {
+    // Escrito sem somar offset + tamanho, que poderia estourar 64 bits.
+    if (!entrada->residente && (offset > entrada->tamanhoAlocadoEmBytes ||
+                                dados.size() > entrada->tamanhoAlocadoEmBytes - offset)) {
         throw std::out_of_range(
             "a gravacao (byte " + std::to_string(offset) + " + " +
             std::to_string(dados.size()) + " bytes) passa do espaco alocado de '" +
@@ -691,10 +700,13 @@ int comandoGravar(const Argumentos& argsOriginais) {
     }
     std::printf("  relido pelo arquivo ...... %zu byte(s), %zu divergente(s)\n", relido.size(),
                 divergentes);
-    std::printf("  para desfazer ............ disco-cli desfazer %s --escrita%s  (anotacao(oes) "
-                "%s)\n",
-                args.posicionais[0].c_str(),
-                ids.find(',') != std::string::npos ? " --tudo" : "", ids.c_str());
+    // Uma linha por anotacao, com --id. `--tudo` desfaria TAMBEM escritas
+    // anteriores sem relacao com esta gravacao.
+    for (const auto& a : pilha.desfazer->anotacoes()) {
+        if (a.id <= maiorIdAntes) continue;
+        std::printf("  para desfazer ............ disco-cli desfazer %s --escrita --id=%llu\n",
+                    args.posicionais[0].c_str(), static_cast<unsigned long long>(a.id));
+    }
     std::printf(
         "\nO que o numero significa. O programa nao escolheu os setores: pediu ao\n"
         "sistema de arquivos 'o byte %llu do arquivo', e ele traduziu para cluster\n"

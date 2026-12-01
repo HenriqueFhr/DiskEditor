@@ -235,7 +235,9 @@ no roteiro.
   2026-12-01T00:42:59 cli 27044 INFO  desfazer   anotacao 1 desfeita: LBA 4098 + 1 setor(es) em copia.img
   ```
 
-  Rotação em 1 MiB para `diskeditor.log.1`. Quebras de linha e caracteres
+  Rotação em 1 MiB para `diskeditor.log.1`. A linha de comando entra sem
+  os valores que podem ser conteúdo (corrigido na validação final de 01/12:
+  antes ia inteira, com os bytes do `editar`). Quebras de linha e caracteres
   de controle na mensagem viram espaço (uma mensagem vinda do disco não
   forja linha). Nunca lança. **Nunca grava conteúdo de setor.**
 - Desligado até o executável ligar: a CLI (`src/cli/main.cpp`) e a GUI

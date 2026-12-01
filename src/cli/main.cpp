@@ -180,6 +180,32 @@ Argumentos separarArgumentos(int argc, char** argv, int primeiro) {
     return args;
 }
 
+/// A linha de comando como vai para o diario: o comando, o alvo e as opcoes,
+/// mas SEM os valores que podem ser conteudo. Os demais posicionais (os bytes
+/// do `editar`, o padrao do `buscar`, o caminho do `gravar`) viram so uma
+/// contagem, e o valor de --texto vira o seu tamanho. Ate 01/12/2026 a linha
+/// ia inteira, e os bytes gravados no disco acabavam no diario - contra a
+/// regra do proprio diario.
+std::string linhaParaODiario(const std::string& nome, const Argumentos& args) {
+    std::string linha = nome;
+    if (!args.posicionais.empty()) linha += " " + args.posicionais[0];
+    if (args.posicionais.size() > 1) {
+        linha += " (+" + std::to_string(args.posicionais.size() - 1) + " argumento(s))";
+    }
+    for (const auto& [chave, valor] : args.opcoes) {
+        // O valor vai sempre, mesmo "1": a opcao sem valor (--escrita) e a
+        // opcao com valor 1 (--particao=1) chegam iguais aqui, e omitir o 1
+        // apagaria a particao do registro.
+        linha += " --" + chave;
+        if (chave == "texto") {
+            linha += "=<" + std::to_string(valor.size()) + " bytes>";
+        } else {
+            linha += "=" + valor;
+        }
+    }
+    return linha;
+}
+
 }  // namespace
 }  // namespace disco::cli
 
@@ -213,9 +239,7 @@ int main(int argc, char** argv) {
         if (valor != "0") {
             disco::diario::iniciar(valor.empty() ? disco::diario::caminhoPadrao() : valor, "cli");
         }
-        std::string linha = nome;
-        for (int i = 2; i < argc; ++i) linha += std::string(" ") + argv[i];
-        disco::diario::info("comando", linha);
+        disco::diario::info("comando", linhaParaODiario(nome, separarArgumentos(argc, argv, 2)));
     }
 
     try {

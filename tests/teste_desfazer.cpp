@@ -874,6 +874,50 @@ int main() {
         CONFERE_IGUAL(reg.quantidadeDeAnotacoes(), std::size_t{0});
     }
 
+    // O registro e regravado por inteiro a cada escrita. Ate 01/12/2026 isso
+    // era feito com trunc no proprio arquivo e sem conferir a escrita: uma
+    // falha no meio (disco cheio) deixava o registro cortado, salvar()
+    // terminava "bem" e o setor era gravado sem o desfazer.
+    PROVA("registro e gravado por inteiro antes de trocar o antigo (escrita atomica)") {
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_atomico.img");
+        const auto registro = caminho + ".desfazer.txt";
+        std::error_code erro;
+        std::filesystem::remove(registro, erro);
+        std::filesystem::remove_all(registro + ".novo", erro);
+        {
+            auto meio = disco::abrirImagem(caminho, true);
+            disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+            escrever(reg, 3, 1, setorAlteradoEm(3, {0}));
+            CONFERE(std::filesystem::exists(registro));
+            CONFERE(!std::filesystem::exists(registro + ".novo"));   // nada sobra
+        }
+        std::string antigo;
+        {
+            std::ifstream e(registro, std::ios::binary);
+            antigo.assign(std::istreambuf_iterator<char>(e), std::istreambuf_iterator<char>());
+        }
+
+        // Uma PASTA com o nome do temporario: o arquivo temporario nao pode
+        // ser criado, como num disco cheio ou sem permissao.
+        std::filesystem::create_directory(registro + ".novo");
+        {
+            auto meio = disco::abrirImagem(caminho, true);
+            disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+            reg.carregarRegistro();
+            CONFERE_LANCA(escrever(reg, 5, 1, setorAlteradoEm(5, {1})), disco::ErroDeDispositivo);
+            CONFERE(meio->ler(5, 1) == setorPadrao(5));   // o setor nao mudou
+        }
+        std::string depois;
+        {
+            std::ifstream e(registro, std::ios::binary);
+            depois.assign(std::istreambuf_iterator<char>(e), std::istreambuf_iterator<char>());
+        }
+        CONFERE(depois == antigo);   // e o registro antigo continua inteiro
+        std::filesystem::remove_all(registro + ".novo", erro);
+        std::filesystem::remove(registro, erro);
+        std::filesystem::remove(caminho, erro);
+    }
+
     PROVA("o caminho padrao do registro de um disco fisico e um arquivo valido") {
         CONFERE_IGUAL(disco::caminhoPadraoDoRegistro("teste.img"),
                       std::string("teste.img.desfazer.txt"));

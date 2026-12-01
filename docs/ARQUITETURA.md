@@ -240,7 +240,9 @@ pasta protegida 11. No mesmo dia, o acabamento acrescentou o `teste_cli`
 (13 casos, roda o executável `disco-cli` de fora) e 2 casos à pasta
 protegida: **21 executáveis e 403 casos**. Ainda em 01/12, a busca de bytes
 (`teste_busca`, 12 casos) e os casos de `buscar` e `gravar` no `teste_cli`
-(+7) levaram a **22 executáveis e 422 casos**.
+(+7) levaram a **22 executáveis e 422 casos**; a validação final do mesmo
+dia acrescentou 3 (registro atômico, offset perto de 2^64, diário sem o
+conteúdo do argv): **425 casos**.
 
 Trabalhando em paralelo, use `-Pasta build-<seumodulo>`: duas invocações do
 Ninja na mesma pasta se atropelam.

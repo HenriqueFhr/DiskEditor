@@ -846,6 +846,10 @@ int main() {
         CONFERE_LANCA(
             m.fat->escrever(*entrada, entrada->tamanhoAlocadoEmBytes, novos),
             EscritaNegada);
+        // Offset perto de 2^64: a soma offset + tamanho dava a volta, passava
+        // pela conferencia e a escrita era descartada em silencio (o `gravar`
+        // da CLI dizia "gravado"). Agora e recusada como as outras.
+        CONFERE_LANCA(m.fat->escrever(*entrada, ~std::uint64_t{0} - 1, novos), EscritaNegada);
     }
 
     // -----------------------------------------------------------------------

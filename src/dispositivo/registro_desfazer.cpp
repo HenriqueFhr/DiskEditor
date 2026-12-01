@@ -236,56 +236,65 @@ struct RegistroDeDesfazer::Impl {
         // existe) ANTES de abrir o arquivo. Como isto roda no passo 4 da
         // escrita, uma pasta insegura impede a gravacao no disco - o mesmo
         // efeito de um registro que nao pode ser salvo.
-        bool arquivoNovo = false;
         if (cfg.exigirArquivoProtegido) {
             const std::filesystem::path arquivo(cfg.arquivoDoRegistro);
             garantirPastaProtegida(arquivo.parent_path(), confiaveis());
-            std::error_code erro;
-            arquivoNovo = !std::filesystem::exists(arquivo, erro);
             exigirRegistroProtegido(/*arquivoTemDeExistir=*/false);
         }
 
-        std::ofstream saida(cfg.arquivoDoRegistro, std::ios::binary | std::ios::trunc);
-        if (!saida) {
+        // ESCRITA ATOMICA: o registro novo vai para "<arquivo>.novo", e so
+        // depois de gravado por inteiro e conferido ele toma o lugar do antigo
+        // (rename, que no Windows substitui de uma vez). Ate 01/12/2026 o
+        // arquivo era aberto com trunc e o resultado da escrita nao era
+        // conferido: com o disco cheio, o registro ficava cortado, salvar()
+        // terminava "bem", e a escrita no disco acontecia sem o desfazer - o
+        // caso que o write-ahead existe para impedir. E uma queda no meio da
+        // regravacao apagava tambem as anotacoes antigas.
+        const std::string temporario = cfg.arquivoDoRegistro + ".novo";
+        const auto falhar = [&](const std::string& motivo) {
+            std::error_code erro;
+            std::filesystem::remove(temporario, erro);
             throw ErroDeDispositivo("nao foi possivel gravar o registro de desfazer em '" +
-                                    cfg.arquivoDoRegistro + "'");
-        }
-        if (arquivoNovo) {
-            // O arquivo herdou a DACL da pasta, mas o DONO e quem o criou. O
-            // dono e trocado para a conta confiavel antes de o conteudo ser
-            // escrito; se isso falhar, o arquivo vazio e apagado e a escrita no
-            // disco nao acontece.
+                                    cfg.arquivoDoRegistro + "': " + motivo);
+        };
+        {
+            std::ofstream saida(temporario, std::ios::binary | std::ios::trunc);
+            if (!saida) falhar("o arquivo temporario nao pode ser criado");
+            saida << "# DiskEditor - registro de desfazer v1\n";
+            saida << "# gerado em " << instanteAtual() << "\n";
+            saida << "# dispositivo " << info.descricao << "\n";
+            for (const AnotacaoDeEscrita& a : anotacoes) {
+                saida << "ANOTACAO " << a.id << "\n";
+                saida << "INSTANTE " << a.instante << "\n";
+                saida << "LBA " << a.primeiroSetor << "\n";
+                saida << "SETORES " << a.quantidadeDeSetores << "\n";
+                saida << "ORIGEM " << a.origem << "\n";
+                saida << "VERIFICADA " << (a.verificada ? 1 : 0) << "\n";
+                saida << "DESFEITA " << (a.desfeita ? 1 : 0) << "\n";
+                saida << "ANTES " << a.antes.size() << "\n";
+                escreverHex(saida, a.antes);
+                saida << "DEPOIS " << a.depois.size() << "\n";
+                escreverHex(saida, a.depois);
+                saida << "FIM\n";
+            }
+            saida.flush();
+            if (!saida) falhar("a escrita do registro falhou (disco cheio?)");
             saida.close();
+            if (saida.fail()) falhar("o fechamento do registro falhou");
+        }
+        // O temporario herdou a DACL da pasta, mas o DONO e quem o criou; o
+        // dono pode sempre trocar as permissoes do que e seu. Ele e protegido
+        // ANTES de tomar o lugar do registro.
+        if (cfg.exigirArquivoProtegido) {
             try {
-                protegerArquivo(cfg.arquivoDoRegistro, confiaveis());
-            } catch (...) {
-                std::error_code erro;
-                std::filesystem::remove(cfg.arquivoDoRegistro, erro);
-                throw;
-            }
-            saida.open(cfg.arquivoDoRegistro, std::ios::binary | std::ios::trunc);
-            if (!saida) {
-                throw ErroDeDispositivo("nao foi possivel gravar o registro de desfazer em '" +
-                                        cfg.arquivoDoRegistro + "'");
+                protegerArquivo(temporario, confiaveis());
+            } catch (const std::exception& e) {
+                falhar(e.what());
             }
         }
-        saida << "# DiskEditor - registro de desfazer v1\n";
-        saida << "# gerado em " << instanteAtual() << "\n";
-        saida << "# dispositivo " << info.descricao << "\n";
-        for (const AnotacaoDeEscrita& a : anotacoes) {
-            saida << "ANOTACAO " << a.id << "\n";
-            saida << "INSTANTE " << a.instante << "\n";
-            saida << "LBA " << a.primeiroSetor << "\n";
-            saida << "SETORES " << a.quantidadeDeSetores << "\n";
-            saida << "ORIGEM " << a.origem << "\n";
-            saida << "VERIFICADA " << (a.verificada ? 1 : 0) << "\n";
-            saida << "DESFEITA " << (a.desfeita ? 1 : 0) << "\n";
-            saida << "ANTES " << a.antes.size() << "\n";
-            escreverHex(saida, a.antes);
-            saida << "DEPOIS " << a.depois.size() << "\n";
-            escreverHex(saida, a.depois);
-            saida << "FIM\n";
-        }
+        std::error_code erroDaTroca;
+        std::filesystem::rename(temporario, cfg.arquivoDoRegistro, erroDaTroca);
+        if (erroDaTroca) falhar("a troca pelo registro novo falhou: " + erroDaTroca.message());
     }
 };
 

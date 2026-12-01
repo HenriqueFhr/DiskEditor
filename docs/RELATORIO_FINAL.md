@@ -51,7 +51,7 @@ tópico da ementa ao código e ao comando que o demonstra.
 |---|---|---|
 | Linguagem e interface | C++20; interface gráfica de painéis sobre Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
 | Executáveis | `disco-cli.exe` (30 comandos) e `diskeditor.exe` (14 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 14 arquivos `src/ui/painel_*.cpp` |
-| Testes | **422 casos em 22 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas, e outro (`teste_cli`) roda o próprio `disco-cli` | `ctest` (22/22) e a linha `OK  N casos` de cada executável |
+| Testes | **425 casos em 22 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas, e outro (`teste_cli`) roda o próprio `disco-cli` | `ctest` (22/22) e a linha `OK  N casos` de cada executável |
 | Base didática | 117 tópicos em 17 unidades: 106 dos slides e 11 de extensão declarada | última linha de `disco-cli didatico --ementa` (com a religação dos slides 05, 10 e 17 descrita abaixo) |
 | Avisos de compilação | nenhum aviso do compilador (só um aviso do CMake na configuração) | log da compilação |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
@@ -1144,7 +1144,7 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 
 | Afirmação | Situação |
 |---|---|
-| 422 casos passam (22 executáveis, com as pendências, o acabamento, a busca e o `gravar`) | **Verificado** em 01/12, `ctest` sequencial; 360 no `master` (`41f773e`) em 10/11 |
+| 425 casos passam (22 executáveis, com as pendências, o acabamento, a busca, o `gravar` e a validação final) | **Verificado** em 01/12, `ctest` sequencial; 360 no `master` (`41f773e`) em 10/11 |
 | Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 01/12**, com 403 casos em 21 executáveis: 10 de 10 rodadas sem falha (antes, em 03/11, com 245) |
 | Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** em 10/11; a execução de 80 000 casos é do autor da revisão e não foi repetida |
 | Os casos de `teste_seguranca` falhavam antes da correção | **Afirmado no commit `b2ba751`**; não repetido aqui |
