@@ -242,7 +242,8 @@ protegida: **21 executáveis e 403 casos**. Ainda em 01/12, a busca de bytes
 (`teste_busca`, 12 casos) e os casos de `buscar` e `gravar` no `teste_cli`
 (+7) levaram a **22 executáveis e 422 casos**; a validação final do mesmo
 dia acrescentou 3 (registro atômico, offset perto de 2^64, diário sem o
-conteúdo do argv): **425 casos**.
+conteúdo do argv): **425 casos**; o registro ilegível que bloqueia a escrita
+e a opção sem valor distinguida de `=1` levaram a **429**.
 
 Trabalhando em paralelo, use `-Pasta build-<seumodulo>`: duas invocações do
 Ninja na mesma pasta se atropelam.

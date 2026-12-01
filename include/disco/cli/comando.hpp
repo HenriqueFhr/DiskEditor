@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,15 @@ namespace disco::cli {
 struct Argumentos {
     std::vector<std::string> posicionais;
     std::map<std::string, std::string> opcoes;   ///< "--particao" -> "3"
+    /// Opcoes dadas SEM valor ("--escrita", "-n" no fim da linha). Em
+    /// `opcoes` elas valem "1", como sempre valeram; este conjunto e o que
+    /// distingue "--texto" (sem valor) de "--texto=1" (o texto "1").
+    std::set<std::string> semValor;
     bool temOpcao(const std::string& nome) const;
+    /// A opcao foi dada sem valor.
+    [[nodiscard]] bool opcaoSemValor(const std::string& nome) const {
+        return semValor.count(nome) != 0;
+    }
     std::string opcao(const std::string& nome, const std::string& padrao = {}) const;
     long long opcaoNumero(const std::string& nome, long long padrao) const;
     /// Aceita decimal e hexadecimal com prefixo 0x.

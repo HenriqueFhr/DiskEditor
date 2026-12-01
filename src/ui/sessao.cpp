@@ -81,6 +81,25 @@ void protegerEstruturasDeParticionamento(RegistroDeDesfazer* desfazer,
     }
 }
 
+/// Carrega o registro de desfazer, se existir, SEM impedir que o alvo abra.
+/// Um registro malformado, truncado ou sem protecao deixa o RegistroDeDesfazer
+/// bloqueado (escrita e desfazer recusados, arquivo intocado) e devolve o
+/// motivo, para a barra de estado e o painel de desfazer. Ate 01/12/2026 a
+/// excecao subia e a imagem nem abria - nem para ler.
+[[nodiscard]] std::string carregarRegistroSemImpedir(RegistroDeDesfazer* registro,
+                                                     const std::string& arquivo) {
+    std::error_code erro;
+    if (registro == nullptr || !std::filesystem::exists(arquivo, erro)) return {};
+    try {
+        registro->carregarRegistro();
+    } catch (const std::exception& e) {
+        return std::string("registro de desfazer recusado - o alvo abriu, mas a escrita "
+                           "esta BLOQUEADA: ") +
+               e.what();
+    }
+    return {};
+}
+
 }  // namespace
 
 void Sessao::abrirImagem(const std::string& caminho, bool permitirEscrita) {
@@ -96,9 +115,8 @@ void Sessao::abrirImagem(const std::string& caminho, bool permitirEscrita) {
     RegistroDeDesfazer::Config configDeDesfazer;
     configDeDesfazer.arquivoDoRegistro = caminhoPadraoDoRegistro(caminho);
     auto pilha = montarPilha(std::move(meio), {}, {}, configDeDesfazer);
-    if (pilha.desfazer != nullptr && std::filesystem::exists(configDeDesfazer.arquivoDoRegistro)) {
-        pilha.desfazer->carregarRegistro();
-    }
+    const std::string recusaDoRegistro =
+        carregarRegistroSemImpedir(pilha.desfazer, configDeDesfazer.arquivoDoRegistro);
     auto tabela = lerTabelaDeParticoes(*pilha.topo);
     protegerEstruturasDeParticionamento(pilha.desfazer, tabela,
                                         pilha.topo->totalDeSetores());
@@ -112,6 +130,7 @@ void Sessao::abrirImagem(const std::string& caminho, bool permitirEscrita) {
     d->caminho = "\\";
     d->foco = 0;
     d->selecionada.reset();
+    if (!recusaDoRegistro.empty()) d->erro = recusaDoRegistro;
 }
 
 void Sessao::abrirDiscoFisico(const std::string& caminho, bool permitirEscrita) {
@@ -139,19 +158,10 @@ void Sessao::abrirDiscoFisico(const std::string& caminho, bool permitirEscrita) 
     // processo elevado que aplica este registro ao disco.
     configDeDesfazer.exigirArquivoProtegido = true;
     auto pilha = montarPilha(std::move(meio), {}, {}, configDeDesfazer);
-    // Um registro recusado (pasta ou arquivo sem protecao) NAO impede abrir o
-    // disco para leitura: so deixa o desfazer sem historico, e o motivo e
-    // mostrado. A proxima gravacao tambem sera recusada, pelo mesmo motivo.
-    std::string recusaDoRegistro;
-    std::error_code erroDeExistencia;
-    if (pilha.desfazer != nullptr &&
-        std::filesystem::exists(configDeDesfazer.arquivoDoRegistro, erroDeExistencia)) {
-        try {
-            pilha.desfazer->carregarRegistro();
-        } catch (const EscritaNegada& e) {
-            recusaDoRegistro = e.what();
-        }
-    }
+    // Um registro recusado (sem protecao, malformado) NAO impede abrir o disco
+    // para leitura; a escrita fica bloqueada e o motivo e mostrado.
+    const std::string recusaDoRegistro =
+        carregarRegistroSemImpedir(pilha.desfazer, configDeDesfazer.arquivoDoRegistro);
     auto tabela = lerTabelaDeParticoes(*pilha.topo);
     protegerEstruturasDeParticionamento(pilha.desfazer, tabela,
                                         pilha.topo->totalDeSetores());

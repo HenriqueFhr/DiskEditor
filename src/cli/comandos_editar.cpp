@@ -537,6 +537,11 @@ int comandoGravar(const Argumentos& argsOriginais) {
     std::vector<std::byte> dados;
     std::string origemDosDados;
     if (args.temOpcao("texto")) {
+        // "--texto" sem valor chega como "1": sem esta conferencia, o comando
+        // gravaria o caractere '1' no arquivo.
+        if (args.opcaoSemValor("texto")) {
+            throw std::invalid_argument("--texto precisa de um valor: --texto=\"novo conteudo\"");
+        }
         const std::string texto = args.opcao("texto");
         dados.assign(reinterpret_cast<const std::byte*>(texto.data()),
                      reinterpret_cast<const std::byte*>(texto.data()) + texto.size());

@@ -124,7 +124,8 @@ int comandoBuscar(const Argumentos& argsOriginais) {
     std::string descricaoDoPadrao;
     if (args.temOpcao("texto")) {
         const std::string texto = args.opcao("texto");
-        if (texto.empty() || texto == "1") {
+        // So "--texto" sem valor e erro; "--texto=1" procura o texto "1".
+        if (args.opcaoSemValor("texto") || texto.empty()) {
             throw std::invalid_argument("--texto precisa de um valor: --texto=\"Linha 001\"");
         }
         if (args.temOpcao("utf16")) {

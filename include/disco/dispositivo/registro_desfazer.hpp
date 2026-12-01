@@ -140,13 +140,26 @@ public:
     /// Grava o registro em disco (formato texto, legivel e anexavel ao
     /// relatorio do trabalho).
     void salvarRegistro() const;
+    /// Le o registro do arquivo. Se ele nao puder ser usado - malformado,
+    /// truncado, ilegivel, ou sem a protecao exigida -, lanca a excecao de
+    /// sempre E deixa o registro BLOQUEADO (ver `bloqueio`): quem decidir
+    /// seguir assim mesmo, como a GUI, consegue ler o alvo, mas nao escrever.
     void carregarRegistro();
+    /// Por que o registro foi recusado ao carregar; vazio se esta em uso
+    /// normal. Enquanto houver bloqueio, toda escrita e todo desfazer sao
+    /// recusados, e o arquivo NUNCA e regravado: sobrescreve-lo com um
+    /// historico vazio apagaria o que ainda desse para recuperar dele, e
+    /// escrever sem registro tornaria a escrita irreversivel.
+    [[nodiscard]] std::string bloqueio() const;
     /// Onde o registro e gravado. Vazio: so em memoria, e `salvarRegistro` nao
     /// grava nada - quem oferece "salvar" ao usuario tem de conferir isto antes
     /// de anunciar sucesso.
     [[nodiscard]] const std::string& arquivoDoRegistro() const;
 
 private:
+    /// O corpo de `carregarRegistro`, sem o tratamento do bloqueio.
+    void lerRegistroDoArquivo();
+
     struct Impl;
     std::unique_ptr<Impl> d;
 };

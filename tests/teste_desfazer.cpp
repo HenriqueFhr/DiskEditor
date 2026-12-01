@@ -918,6 +918,59 @@ int main() {
         std::filesystem::remove(caminho, erro);
     }
 
+    // Um registro que nao pode ser lido nao impede ABRIR o alvo (a GUI segue
+    // para leitura), mas bloqueia toda escrita e nunca e sobrescrito. Ate
+    // 01/12/2026 a GUI nem abria a imagem; e, se seguisse com historico
+    // vazio, a proxima gravacao apagaria o arquivo.
+    PROVA("registro ilegivel: carga lanca, escrita e desfazer bloqueados, arquivo intocado") {
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_ilegivel.img");
+        const auto registro = caminho + ".desfazer.txt";
+        const std::string corrompido =
+            "# DiskEditor - registro de desfazer v1\nANOTACAO 1\nLBA abc\nFIM\n";
+        std::ofstream(registro, std::ios::binary | std::ios::trunc) << corrompido;
+        {
+            auto meio = disco::abrirImagem(caminho, true);
+            disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+            CONFERE(reg.bloqueio().empty());
+            CONFERE_LANCA(reg.carregarRegistro(), disco::ErroDeEstrutura);
+            CONFERE(!reg.bloqueio().empty());
+            CONFERE(reg.bloqueio().find("LBA") != std::string::npos);
+            // Ler continua possivel.
+            CONFERE(reg.ler(4, 1) == setorPadrao(4));
+            // Escrever e desfazer, nao.
+            CONFERE_LANCA(escrever(reg, 4, 1, setorAlteradoEm(4, {0})), disco::EscritaNegada);
+            CONFERE(meio->ler(4, 1) == setorPadrao(4));
+            CONFERE_LANCA(reg.desfazer(1, /*forcar=*/true), disco::EscritaNegada);
+        }   // o destrutor salvaria o registro: nao pode sobrescrever
+        std::string depois;
+        {
+            std::ifstream e(registro, std::ios::binary);
+            depois.assign(std::istreambuf_iterator<char>(e), std::istreambuf_iterator<char>());
+        }
+        CONFERE(depois == corrompido);
+        std::error_code erro;
+        std::filesystem::remove(registro, erro);
+        std::filesystem::remove(caminho, erro);
+    }
+
+    PROVA("registro forjado declarando um bloco gigante e recusado sem alocar gigabytes") {
+        const auto caminho = fabricarImagem("diskeditor_teste_desfazer_gigante.img");
+        const auto registro = caminho + ".desfazer.txt";
+        std::ofstream(registro, std::ios::binary | std::ios::trunc)
+            << "ANOTACAO 1\nLBA 4\nSETORES 1\nANTES 999999999999\nAA BB\nFIM\n";
+        {
+            auto meio = disco::abrirImagem(caminho, true);
+            disco::RegistroDeDesfazer reg(meio, configSemConfirmacao(registro));
+            // Truncado (declara quase 1 TB e traz 2 bytes): recusado como
+            // estrutura invalida, e nao com bad_alloc.
+            CONFERE_LANCA(reg.carregarRegistro(), disco::ErroDeEstrutura);
+            CONFERE(!reg.bloqueio().empty());
+        }
+        std::error_code erro;
+        std::filesystem::remove(registro, erro);
+        std::filesystem::remove(caminho, erro);
+    }
+
     PROVA("o caminho padrao do registro de um disco fisico e um arquivo valido") {
         CONFERE_IGUAL(disco::caminhoPadraoDoRegistro("teste.img"),
                       std::string("teste.img.desfazer.txt"));

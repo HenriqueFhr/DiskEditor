@@ -52,7 +52,7 @@ isolados: eles são **a infraestrutura que o programa usa**.
 |---|---|
 | Linguagem / UI | C++20, interface gráfica de painéis sobre Win32 + OpenGL 3, ligação estática |
 | Executáveis | `disco-cli.exe` (30 comandos) e `diskeditor.exe` (14 painéis) |
-| Testes | 425 casos em 22 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
+| Testes | 429 casos em 22 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
 | Base didática | 117 tópicos em 17 unidades: 106 dos slides e 11 de extensão declarada |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes |
 
@@ -1304,7 +1304,7 @@ imagens-base do fuzzer.
 
 | Afirmação | Situação |
 |---|---|
-| 425 casos passam (22 executáveis) | **Verificado** (01/12/2026, `ctest` sequencial, com busca, `gravar` e o painel de eventos; 360 em 17 até 10/11) |
+| 429 casos passam (22 executáveis) | **Verificado** (01/12/2026, `ctest` sequencial, com busca, `gravar` e o painel de eventos; 360 em 17 até 10/11) |
 | A suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 01/12**, com 403 casos em 21 executáveis: 10 de 10 rodadas sem falha (antes, em 03/11, com 245) |
 | Imagem FAT32 da fábrica lida pelo leitor (partições, lacuna de 1 MiB, `?EGREDO.TXT`, nome longo, 12 faixas, espaço livre) | **Verificado** em `.img` |
 | Ciclo `editar` → `desfazer` com SHA-256 idêntico | **Verificado** em `.img`. Em 03/11: original `8316AF1D…E853`, editado `F08A0516…C235`, desfeito `8316AF1D…E853` |

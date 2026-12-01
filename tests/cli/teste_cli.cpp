@@ -221,6 +221,21 @@ int main(int argc, char** argv) {
                     std::string::npos);
         }
 
+        PROVA("--texto=1 procura o texto '1'; --texto sem valor e erro") {
+            // Antes, "--texto" sem valor e "--texto=1" chegavam iguais ("1"):
+            // o buscar recusava os dois, e o gravar gravava o caractere '1'.
+            const auto um = rodar("buscar " + aspas(imagem) + " --texto=1 --max=1");
+            CONFERE_IGUAL(um.codigo, 0);
+            CONFERE(um.saida.find("texto \"1\"") != std::string::npos);
+            const auto semValor = rodar("buscar " + aspas(imagem) + " --texto");
+            CONFERE_IGUAL(semValor.codigo, 2);
+            CONFERE(semValor.saida.find("precisa de um valor") != std::string::npos);
+            const auto gravarSemValor = rodar("gravar " + aspas(imagem) + " " + caminho +
+                                              " --texto --particao=1 --escrita --sim");
+            CONFERE_IGUAL(gravarSemValor.codigo, 2);
+            CONFERE_IGUAL(shaDoArquivo(imagem), original);
+        }
+
         PROVA("buscar sem achado: codigo 1, como o grep") {
             const auto r = rodar("buscar " + aspas(imagem) + " --texto=NAO-EXISTE-NO-DISCO-7f3a");
             CONFERE_IGUAL(r.codigo, 1);
@@ -331,6 +346,23 @@ int main(int argc, char** argv) {
         CONFERE(texto.find("GRAVADO-PELO-TESTE") == std::string::npos);
         CONFERE(texto.find("--texto=<") != std::string::npos);
         CONFERE(texto.find("argumento(s)") != std::string::npos);
+        // Opcao sem valor aparece sem "=1"; com valor, com o valor.
+        CONFERE(texto.find("--escrita=1") == std::string::npos);
+        CONFERE(texto.find("--particao=1") != std::string::npos);
+    }
+
+    PROVA("registro corrompido: editar e recusado e o arquivo nao e sobrescrito") {
+        const auto outra = fabricarImagem("diskeditor_cli_corrompido.img");
+        const fs::path registro = outra.string() + ".desfazer.txt";
+        std::ofstream(registro, std::ios::binary | std::ios::trunc) << "ANOTACAO x\n";
+        const auto r =
+            rodar("editar " + aspas(outra) + " " + livre + " 0 DEADBEEF --escrita --sim");
+        CONFERE_IGUAL(r.codigo, 2);
+        CONFERE(lerTudo(registro) == "ANOTACAO x\n");
+        // Ler o alvo continua possivel.
+        CONFERE_IGUAL(rodar("hash " + aspas(outra)).codigo, 0);
+        fs::remove(registro);
+        fs::remove(outra);
     }
 
     fs::remove(imagem);

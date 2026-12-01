@@ -61,6 +61,7 @@ public:
         // Retrato sob trava, desenho fora dela.
         std::vector<AnotacaoDeEscrita> anotacoes;
         std::vector<FaixaProtegida> faixas;
+        std::string bloqueio;
         bool temRegistro = false;
         {
             auto trava = sessao.trava();
@@ -68,6 +69,7 @@ public:
             if (registro != nullptr) {
                 anotacoes = registro->anotacoes();
                 faixas = registro->faixasProtegidas();
+                bloqueio = registro->bloqueio();
                 temRegistro = true;
             }
         }
@@ -78,6 +80,22 @@ public:
             return;
         }
 
+        if (!bloqueio.empty()) {
+            // O registro existe e foi recusado ao abrir o alvo: a leitura
+            // segue, mas toda escrita e todo desfazer sao recusados pela
+            // camada 1 ate o arquivo ser resolvido.
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(kCorErro,
+                               "ESCRITA BLOQUEADA - o registro de desfazer nao pode ser usado: %s",
+                               bloqueio.c_str());
+            ImGui::TextWrapped(
+                "O arquivo do registro nao foi alterado. Corrija-o ou mova-o para outro "
+                "lugar e abra o alvo de novo. Escrever sem registro tornaria a escrita "
+                "irreversivel, e sobrescreve-lo apagaria o que ainda desse para "
+                "recuperar dele.");
+            ImGui::PopTextWrapPos();
+            ImGui::Separator();
+        }
         desenharAcoes(sessao, anotacoes);
         ImGui::Separator();
         desenharAnotacoes(sessao, anotacoes);

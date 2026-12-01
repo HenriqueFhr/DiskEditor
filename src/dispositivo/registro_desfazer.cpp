@@ -131,7 +131,11 @@ void escreverHex(std::ostream& saida, const std::vector<std::byte>& dados) {
 
 [[nodiscard]] std::vector<std::byte> lerHex(std::istream& entrada, std::size_t quantos) {
     std::vector<std::byte> dados;
-    dados.reserve(quantos);
+    // `quantos` vem do ARQUIVO ("ANTES 512"), que pode ser forjado: reservar
+    // o valor declarado de uma vez pediria gigabytes antes de ler um byte
+    // (regra 8 da secao 6 do contrato). Reserva-se ate 1 MiB, e o vetor cresce
+    // conforme os pares hexadecimais de fato aparecem.
+    dados.reserve(std::min<std::size_t>(quantos, std::size_t{1} << 20));
     std::string palavra;
     while (dados.size() < quantos && (entrada >> palavra)) {
         unsigned valor = 0;
@@ -176,6 +180,26 @@ struct RegistroDeDesfazer::Impl {
     std::vector<FaixaProtegida> protecoes;
     std::vector<AnotacaoDeEscrita> anotacoes;
     std::uint64_t proximoId{1};
+    /// Vazio: registro em uso. Preenchido quando o arquivo foi recusado ao
+    /// carregar; ver `RegistroDeDesfazer::bloqueio`.
+    std::string bloqueio;
+
+    /// Recusa escrita e desfazer enquanto o registro estiver bloqueado.
+    /// Chamar SEM a trava na mao.
+    void exigirSemBloqueio(const char* operacao) {
+        std::string motivo;
+        {
+            std::lock_guard<std::mutex> trava(mtx);
+            motivo = bloqueio;
+        }
+        if (motivo.empty()) return;
+        diario::aviso("recusa", std::string(operacao) + " recusado: registro de desfazer bloqueado");
+        throw EscritaNegada(
+            std::string(operacao) + " recusado: o registro de desfazer '" +
+            cfg.arquivoDoRegistro + "' nao pode ser usado (" + motivo +
+            "). Sem ele a escrita nao seria reversivel. Corrija ou mova o arquivo e "
+            "abra o alvo de novo; a leitura continua liberada.");
+    }
     Confirmador confirmador;
 
     /// Tira uma anotacao do historico em memoria. Chamar com a trava na mao.
@@ -218,6 +242,8 @@ struct RegistroDeDesfazer::Impl {
 
     void salvar(bool mesmoVazio = false) const {
         if (cfg.arquivoDoRegistro.empty()) return;
+        // Registro bloqueado: o arquivo que esta la nunca e sobrescrito.
+        if (!bloqueio.empty()) return;
         // Historico vazio nao sobrescreve arquivo nenhum. O registro existe
         // justamente para que o desfazer sobreviva ao fechamento do programa:
         // se abrir e fechar a sessao truncasse o arquivo, a sessao anterior
@@ -352,6 +378,7 @@ void RegistroDeDesfazer::escreverSetores(Lba inicio, std::size_t quantidade,
     exigePermissaoDeEscrita();
     exigeSetoresValidos(inicio, quantidade);
     exigeBufferDeSetores(origem.size(), quantidade);
+    d->exigirSemBloqueio("escrita");
 
     // 1. bits de protecao da faixa
     if (const auto impedimento = protecaoQueImpede(inicio, quantidade)) {
@@ -573,6 +600,9 @@ std::optional<AnotacaoDeEscrita> RegistroDeDesfazer::desfazerUltima() {
 }
 
 bool RegistroDeDesfazer::desfazer(std::uint64_t id, bool forcar) {
+    // Primeiro: com o registro bloqueado nao ha historico confiavel, e a
+    // resposta certa e "bloqueado", nao "anotacao nao encontrada".
+    d->exigirSemBloqueio("desfazer");
     Lba inicio = 0;
     std::size_t quantidade = 0;
     std::vector<std::byte> antes;
@@ -719,8 +749,33 @@ const std::string& RegistroDeDesfazer::arquivoDoRegistro() const {
     return d->cfg.arquivoDoRegistro;
 }
 
+std::string RegistroDeDesfazer::bloqueio() const {
+    std::lock_guard<std::mutex> trava(d->mtx);
+    return d->bloqueio;
+}
+
 void RegistroDeDesfazer::carregarRegistro() {
     if (d->cfg.arquivoDoRegistro.empty()) return;
+    try {
+        lerRegistroDoArquivo();
+    } catch (const std::exception& e) {
+        // O registro existe e nao pode ser usado: o alvo continua legivel, mas
+        // a escrita fica BLOQUEADA ate o arquivo ser resolvido. Seguir com um
+        // historico vazio faria a proxima gravacao sobrescrever o arquivo e
+        // apagar o que ainda desse para recuperar dele.
+        {
+            std::lock_guard<std::mutex> trava(d->mtx);
+            d->bloqueio = e.what();
+        }
+        diario::aviso("registro", "registro de desfazer '" + d->cfg.arquivoDoRegistro +
+                                      "' recusado ao carregar; escrita bloqueada: " + e.what());
+        throw;
+    }
+    std::lock_guard<std::mutex> trava(d->mtx);
+    d->bloqueio.clear();
+}
+
+void RegistroDeDesfazer::lerRegistroDoArquivo() {
     d->exigirRegistroProtegido(/*arquivoTemDeExistir=*/true);
     std::ifstream entrada(d->cfg.arquivoDoRegistro, std::ios::binary);
     if (!entrada) {

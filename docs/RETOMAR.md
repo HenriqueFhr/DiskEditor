@@ -35,7 +35,7 @@ Conferido no `master`, commit `317f99a`, compilado numa *worktree* separada
 
 ## 2. O que está pronto e verificado
 
-**425 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
+**429 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
 painéis na GUI e 117 tópicos no modo didático (106 dos slides, 11 de extensão).
 Os 62 casos, os comandos `hash`, `buscar` e `gravar`, o painel do vetor de
 eventos e os dois tópicos de 01/12 vieram das pendências P1 a P3
@@ -166,6 +166,19 @@ abaixo); **ainda não commitados** quando esta linha foi escrita.
   zero aviso, busca na fronteira entre blocos, ACL da pasta protegida,
   detecção de BitLocker. Exceção registrada: o estado do diário é global
   (`diario.hpp` explica por quê).
+- **01/12, ressalvas da validação**:
+  - registro de desfazer ilegível (malformado, truncado, sem proteção) não
+    impede mais abrir o alvo: o `RegistroDeDesfazer` fica **bloqueado**
+    (`bloqueio()`), toda escrita e todo desfazer são recusados, e o arquivo
+    nunca é sobrescrito; a GUI abre a imagem e o painel de desfazer mostra
+    "ESCRITA BLOQUEADA" com o motivo (conferido na tela). Antes, a GUI nem
+    abria a imagem; e seguir com histórico vazio faria a próxima gravação
+    apagar o arquivo. Junto: o leitor do registro deixou de reservar o
+    tamanho declarado no arquivo antes de conferir (`ANTES 999999999999`);
+  - a CLI distingue opção sem valor de valor "1" (`Argumentos::semValor`):
+    `buscar --texto=1` procura "1", `--texto` sem valor é erro, e o
+    `gravar --texto` sem valor não grava mais o caractere '1'. O diário
+    mostra `--escrita`, e não `--escrita=1`.
 
 ## 4. O que falta
 

@@ -162,16 +162,20 @@ Argumentos separarArgumentos(int argc, char** argv, int primeiro) {
             const auto igual = a.find('=');
             if (igual == std::string::npos) {
                 args.opcoes[a.substr(2)] = "1";
+                args.semValor.insert(a.substr(2));
             } else {
                 args.opcoes[a.substr(2, igual - 2)] = a.substr(igual + 1);
+                args.semValor.erase(a.substr(2, igual - 2));
             }
         } else if (a.size() >= 2 && a[0] == '-' && !std::isdigit(static_cast<unsigned char>(a[1]))) {
             // Opcao curta: -n 4 equivale a --n=4
             const std::string nome = a.substr(1);
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 args.opcoes[nome] = argv[++i];
+                args.semValor.erase(nome);
             } else {
                 args.opcoes[nome] = "1";
+                args.semValor.insert(nome);
             }
         } else {
             args.posicionais.push_back(std::move(a));
@@ -193,10 +197,8 @@ std::string linhaParaODiario(const std::string& nome, const Argumentos& args) {
         linha += " (+" + std::to_string(args.posicionais.size() - 1) + " argumento(s))";
     }
     for (const auto& [chave, valor] : args.opcoes) {
-        // O valor vai sempre, mesmo "1": a opcao sem valor (--escrita) e a
-        // opcao com valor 1 (--particao=1) chegam iguais aqui, e omitir o 1
-        // apagaria a particao do registro.
         linha += " --" + chave;
+        if (args.opcaoSemValor(chave)) continue;   // --escrita, e nao --escrita=1
         if (chave == "texto") {
             linha += "=<" + std::to_string(valor.size()) + " bytes>";
         } else {
