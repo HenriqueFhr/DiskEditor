@@ -5,6 +5,10 @@ build-*/
 *.o
 *.a
 *.exe
+# Excecao: os executaveis prontos (estaticos, sem simbolos), para rodar sem
+# compilar. Gerados por: .\compilar.ps1 -Publicar
+!bin/diskeditor.exe
+!bin/disco-cli.exe
 *.pdb
 compile_commands.json
 

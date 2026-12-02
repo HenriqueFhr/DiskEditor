@@ -15,13 +15,15 @@
         .\compilar.ps1 -Alvo diskeditor     # so a interface grafica
         .\compilar.ps1 -Limpar              # reconfigura do zero
         .\compilar.ps1 -Ferramentas D:\gcc  # toolchain em outra pasta
+        .\compilar.ps1 -Publicar            # compila e atualiza os executaveis prontos em bin\
 #>
 param(
     [string]$Alvo = '',
     [string]$Pasta = 'build',
     [string]$Ferramentas = '',
     [switch]$Testar,
-    [switch]$Limpar
+    [switch]$Limpar,
+    [switch]$Publicar
 )
 
 # 'Continue', nao 'Stop': no PowerShell 5.1 qualquer escrita de um executavel
@@ -60,6 +62,21 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if ($Testar) {
     & ctest --test-dir $build --output-on-failure
-    exit $LASTEXITCODE
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+# Os executaveis que vao no repositorio, para rodar sem compilar: as mesmas
+# compilacoes estaticas de build\, sem os simbolos de depuracao (de ~45 MB
+# para ~3 MB cada).
+if ($Publicar) {
+    $bin = Join-Path $projeto 'bin'
+    New-Item -ItemType Directory -Force $bin | Out-Null
+    foreach ($exe in 'diskeditor.exe', 'disco-cli.exe') {
+        $origem = Join-Path $build $exe
+        if (-not (Test-Path $origem)) { Write-Host "falta $origem" -ForegroundColor Red; exit 1 }
+        & strip -s -o (Join-Path $bin $exe) $origem
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    Write-Host "executaveis prontos atualizados em $bin"
 }
 exit 0
