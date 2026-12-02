@@ -30,15 +30,11 @@ invocada: até a imagem de teste é construída byte a byte pelo próprio projet
 
 ## Compilar
 
-**Depois de clonar**, baixe a biblioteca de interface, que não vai no
-repositório (é código de terceiros, na versão fixada):
-
-```powershell
-git clone --depth 1 --branch v1.92.9b-docking https://github.com/ocornut/imgui external/imgui
-```
-
-Sem ela, a CLI, a biblioteca e os testes compilam normalmente; só a interface
-gráfica fica de fora, e o CMake avisa com este mesmo comando.
+O repositório tem **tudo** o que a compilação precisa: depois de clonar, é só
+compilar. A biblioteca de interface gráfica (Dear ImGui v1.92.9b-docking,
+licença MIT) está em `external/imgui`, só com os arquivos que o projeto usa e
+com a licença dela. Os painéis, o arranjo e a lógica da interface são do
+projeto, em `src/ui/`.
 
 O toolchain é **portátil** e não é instalado no sistema: GCC 14, CMake, Ninja e
 GDB ficam em `C:\Users\henri\devtools`. Para remover, apague a pasta.
@@ -204,7 +200,7 @@ scripts/           testes em hardware real e preparação do pendrive
 docs/              ARQUITETURA.md (o contrato), RELATORIO_FINAL.md, GUIA_DO_PROJETO.md,
                    ROTEIRO_APRESENTACAO.md (CLI), ROTEIRO_DEMONSTRACAO_GUI.md,
                    PENDENCIAS.md, evidencias/ (logs) e ementa/ (os 17 slides mapeados)
-external/          única dependência externa (interface gráfica)
+external/imgui/    única dependência externa: a biblioteca de interface (MIT, com a licença)
 ```
 
 A arquitetura, as regras e a divisão em camadas estão em
