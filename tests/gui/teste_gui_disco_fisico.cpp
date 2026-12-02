@@ -94,6 +94,28 @@ int main(int argc, char** argv) {
                          reg->arquivoDoRegistro().find("ProgramData") != std::string::npos);
         }
 
+        // ---------------- uma SEGUNDA abertura para escrita, com a 1a viva
+        // Antes, a segunda pulava o volume em silencio e a escrita saia
+        // depois "Access is denied". Agora tem de ser recusada na abertura.
+        {
+            bool recusou = false;
+            try {
+                auto outro = disco::abrirDiscoFisico(alvo, true);
+            } catch (const std::exception&) {
+                recusou = true;
+            }
+            conferir("uma 2a abertura para escrita, com a 1a viva, e RECUSADA (volume em uso)",
+                     recusou);
+        }
+
+        // ------------- "abrir" DE NOVO, sem "fechar alvo" (ensaio de 01/12)
+        sessao.abrirDiscoFisico(alvo, true);
+        const auto erroAoReabrir = sessao.consumirErro();
+        conferir("reabrir o mesmo disco sem fechar antes mantem a escrita liberada",
+                 erroAoReabrir.empty() && sessao.infoDoAlvo().has_value() &&
+                     !sessao.infoDoAlvo()->somenteLeitura);
+        if (!erroAoReabrir.empty()) std::printf("       erro: %s\n", erroAoReabrir.c_str());
+
         // ------------------------------------------------------- "montar"
         sessao.montarParticao(particao);
         const auto volume = sessao.infoDoVolume();

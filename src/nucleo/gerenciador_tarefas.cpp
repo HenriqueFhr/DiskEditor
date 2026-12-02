@@ -267,6 +267,7 @@ struct GerenciadorDeTarefas::Impl {
         [[nodiscard]] bool cancelada() const override;
         void relatarProgresso(std::uint64_t feitos, std::uint64_t totais) override;
         void relatarMensagem(std::string texto) override;
+        void contarSetoresLidos(std::uint64_t quantidade) override;
         std::uint64_t criarSubtarefa(std::string nome,
                                      std::function<void(ContextoDeTarefa&)> corpo) override;
         void aguardar(std::uint64_t idDaSubtarefa) override;
@@ -566,6 +567,11 @@ void GerenciadorDeTarefas::Impl::Contexto::relatarProgresso(std::uint64_t feitos
     // Relatar progresso e o ponto de preempcao natural: a tarefa esta entre
     // dois pedacos de trabalho, e e aqui que suspensao e quantum valem.
     impl_.pontoDePreempcao(tarefa_, trava);
+}
+
+void GerenciadorDeTarefas::Impl::Contexto::contarSetoresLidos(std::uint64_t quantidade) {
+    std::lock_guard<std::mutex> trava(impl_.mtx);
+    tarefa_->pcb.setoresLidos += quantidade;
 }
 
 void GerenciadorDeTarefas::Impl::Contexto::relatarMensagem(std::string texto) {
@@ -942,6 +948,15 @@ void GerenciadorDeTarefas::zerarEstatisticas() {
     d->somaProcessamentoMs = 0.0;
     d->houveTarefa = false;
     d->nascimento = Relogio::now();
+}
+
+std::size_t GerenciadorDeTarefas::removerTerminadas() {
+    std::lock_guard<std::mutex> trava(d->mtx);
+    // Uma terminada nao esta em prontos nem em espera, e quem ainda a segura
+    // (o trabalhador que acabou de roda-la) tem a propria copia do ponteiro.
+    // Um JOIN posterior sobre um id que saiu volta na hora - o mesmo que
+    // `aguardar` ja faz com uma tarefa terminada.
+    return std::erase_if(d->tabela, [](const auto& par) { return par.second->terminada; });
 }
 
 std::vector<std::uint64_t> GerenciadorDeTarefas::filaDeProntos() const {

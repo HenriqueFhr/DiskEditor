@@ -59,7 +59,7 @@ isolados: eles são **a infraestrutura que o programa usa**.
 |---|---|
 | Linguagem / UI | C++20, interface gráfica de painéis sobre Win32 + OpenGL 3, ligação estática |
 | Executáveis | `disco-cli.exe` (30 comandos) e `diskeditor.exe` (14 painéis) |
-| Testes | 435 casos em 22 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
+| Testes | 437 casos em 22 executáveis, sem framework externo (`tests/prova.hpp`); o fuzzer percorre 3000 imagens mutadas |
 | Base didática | 117 tópicos em 17 unidades: 106 dos slides e 11 de extensão declarada |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes |
 
@@ -1319,12 +1319,12 @@ Contagem por executável, conferida em 10/11/2026 no commit `317f99a`
 | `teste_escalonador` | 12 | | `teste_fuzz` | 3 |
 | `teste_desfazer` | 35 | | **Total** | **360** |
 
-**Em 01/12/2026** (contagem refeita rodando cada executável, 435 casos em 22):
+**Em 01/12/2026** (contagem refeita rodando cada executável, 437 casos em 22):
 
 | Executável | Casos | | Executável | Casos |
 |---|---:|---|---|---:|
 | `teste_bytes` | 8 | | `teste_mbr` | 18 |
-| `teste_tarefas` | 18 | | `teste_gpt` | 24 |
+| `teste_tarefas` | 19 | | `teste_gpt` | 24 |
 | `teste_travas` | 37 | | `teste_fat32` | 27 |
 | `teste_banqueiro` | 17 | | `teste_ntfs` | 44 |
 | `teste_escalonador_cpu` | 28 | | `teste_ext4` | 15 |
@@ -1333,8 +1333,8 @@ Contagem por executável, conferida em 10/11/2026 no commit `317f99a`
 | `teste_escalonador` | 12 | | `teste_fuzz` | 3 |
 | `teste_desfazer` | 38 | | `teste_cripto` (SHA-256, BitLocker) | 11 |
 | `teste_busca` | 12 | | `teste_diario` | 6 |
-| `teste_pasta_protegida` | 13 | | `teste_cli` (o `disco-cli` de fora) | 26 |
-| | | | **Total** | **435** |
+| `teste_pasta_protegida` | 14 | | `teste_cli` (o `disco-cli` de fora) | 26 |
+| | | | **Total** | **437** |
 
 Fora do `ctest` fica `teste_gui_disco_fisico` (`tests/gui/`), que exige
 administrador e um disco de teste (seção 7.2).
@@ -1463,7 +1463,7 @@ imagens-base do fuzzer.
 
 | Afirmação | Situação |
 |---|---|
-| 435 casos passam (22 executáveis) | **Verificado** (01/12/2026, `ctest` sequencial, com busca, `gravar` e o painel de eventos; 360 em 17 até 10/11) |
+| 437 casos passam (22 executáveis) | **Verificado** (01/12/2026, `ctest` sequencial, com busca, `gravar` e o painel de eventos; 360 em 17 até 10/11) |
 | A suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 01/12**, com 403 casos em 21 executáveis: 10 de 10 rodadas sem falha (antes, em 03/11, com 245) |
 | Imagem FAT32 da fábrica lida pelo leitor (partições, lacuna de 1 MiB, `?EGREDO.TXT`, nome longo, 12 faixas, espaço livre) | **Verificado** em `.img` |
 | Ciclo `editar` → `desfazer` com SHA-256 idêntico | **Verificado** em `.img`. Em 03/11: original `8316AF1D…E853`, editado `F08A0516…C235`, desfeito `8316AF1D…E853` |

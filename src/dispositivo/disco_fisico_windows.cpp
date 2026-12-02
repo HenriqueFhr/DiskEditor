@@ -171,6 +171,24 @@ bool consultarGeometria(HANDLE h, Geometria& g) {
     return g.tamanhoEmBytes != 0;
 }
 
+/// O volume aberto em `h` ocupa algum trecho do disco fisico `numeroDoDisco`?
+/// IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS e FILE_ANY_ACCESS: funciona tambem com
+/// um punho aberto sem acesso a dados.
+bool volumeEstaNoDisco(HANDLE h, DWORD numeroDoDisco) {
+    alignas(8) unsigned char bruto[sizeof(VOLUME_DISK_EXTENTS) + 16 * sizeof(DISK_EXTENT)];
+    DWORD devolvidos = 0;
+    if (!::DeviceIoControl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0, bruto,
+                           sizeof bruto, &devolvidos, nullptr)) {
+        return false;
+    }
+    const auto* extensoes = reinterpret_cast<const VOLUME_DISK_EXTENTS*>(bruto);
+    const DISK_EXTENT* lista = extensoes->Extents;
+    for (DWORD i = 0; i < extensoes->NumberOfDiskExtents && i < 16; ++i) {
+        if (lista[i].DiskNumber == numeroDoDisco) return true;
+    }
+    return false;
+}
+
 class DiscoFisicoWindows final : public Dispositivo {
     /// Volumes deste disco travados e desmontados enquanto ele esta aberto
     /// para escrita (ver `travarVolumesDoDisco`). Fecham com o objeto, e o
@@ -200,19 +218,29 @@ class DiscoFisicoWindows final : public Dispositivo {
             Punho h(::CreateFileW(volume.c_str(), GENERIC_READ | GENERIC_WRITE,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                                   0, nullptr));
-            if (!h.valido()) continue;
-            alignas(8) unsigned char bruto[sizeof(VOLUME_DISK_EXTENTS) + 16 * sizeof(DISK_EXTENT)];
-            if (!::DeviceIoControl(h.get(), IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0,
-                                   bruto, sizeof bruto, &devolvidos, nullptr)) {
+            if (!h.valido()) {
+                // Sem abrir para escrita nao ha como travar. Antes, o volume
+                // era PULADO em silencio - e se ele fosse deste disco (por
+                // exemplo, travado por outra abertura ainda viva), a escrita
+                // falhava depois com "Access is denied". Um punho sem acesso
+                // basta para perguntar de que disco ele e.
+                const DWORD motivo = ::GetLastError();
+                Punho consulta(::CreateFileW(volume.c_str(), 0,
+                                             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                             OPEN_EXISTING, 0, nullptr));
+                if (consulta.valido() && volumeEstaNoDisco(consulta.get(), numero.DeviceNumber)) {
+                    ::FindVolumeClose(busca);
+                    throw ErroDeDispositivo(
+                        "o volume " + paraUtf8(volume) + " de '" + caminho +
+                        "' nao pode ser aberto para a trava de escrita (" +
+                        mensagemDoWindows(motivo) +
+                        "). Ele esta em uso - talvez por outra janela do DiskEditor ou "
+                        "outro programa com o disco aberto para escrita. Feche-os e tente "
+                        "de novo.");
+                }
                 continue;
             }
-            const auto* extensoes = reinterpret_cast<const VOLUME_DISK_EXTENTS*>(bruto);
-            const DISK_EXTENT* lista = extensoes->Extents;
-            bool nesteDisco = false;
-            for (DWORD i = 0; i < extensoes->NumberOfDiskExtents && i < 16; ++i) {
-                if (lista[i].DiskNumber == numero.DeviceNumber) nesteDisco = true;
-            }
-            if (!nesteDisco) continue;
+            if (!volumeEstaNoDisco(h.get(), numero.DeviceNumber)) continue;
 
             // Explorer e antivirus abrem o volume por instantes: algumas
             // tentativas antes de desistir.

@@ -57,7 +57,7 @@ tópico da ementa ao código e ao comando que o demonstra.
 |---|---|---|
 | Linguagem e interface | C++20; interface gráfica de painéis sobre Win32 + OpenGL 3; ligação estática | `docs/ARQUITETURA.md` §1, `CMakeLists.txt` |
 | Executáveis | `disco-cli.exe` (30 comandos) e `diskeditor.exe` (14 painéis) | lista de comandos impressa por `disco-cli` sem argumentos; 14 arquivos `src/ui/painel_*.cpp` |
-| Testes | **435 casos em 22 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas, e outro (`teste_cli`) roda o próprio `disco-cli` | `ctest` (22/22) e a linha `OK  N casos` de cada executável |
+| Testes | **437 casos em 22 executáveis**, todos passando; um deles (o fuzzer) executa 3000 imagens mutadas, e outro (`teste_cli`) roda o próprio `disco-cli` | `ctest` (22/22) e a linha `OK  N casos` de cada executável |
 | Base didática | 117 tópicos em 17 unidades: 106 dos slides e 11 de extensão declarada | última linha de `disco-cli didatico --ementa` (com a religação dos slides 05, 10 e 17 descrita abaixo) |
 | Avisos de compilação | nenhum aviso do compilador (só um aviso do CMake na configuração) | log da compilação |
 | Dependência externa | só a biblioteca de interface; FAT32 e NTFS são fabricados byte a byte para os testes | `docs/ARQUITETURA.md` §1 |
@@ -1156,7 +1156,7 @@ Contagem conferida em 01/12/2026, rodando cada executável (em 10/11, no commit
 | Executável | Casos | Módulo |
 |---|---:|---|
 | `teste_bytes` | 8 | endianness, CRC32, GUID, UTF-16, datas |
-| `teste_tarefas` | 18 | PCB, estados, FORK/JOIN, semáforos, produtor/consumidor |
+| `teste_tarefas` | 19 | PCB, estados, FORK/JOIN, semáforos, produtor/consumidor |
 | `teste_travas` | 37 | grafo de alocação, Coffman, redução, prevenção, correção |
 | `teste_banqueiro` | 17 | tabela P/T/M, estado seguro, sequência segura |
 | `teste_escalonador_cpu` | 28 | escalonamento de CPU de processos |
@@ -1164,7 +1164,7 @@ Contagem conferida em 01/12/2026, rodando cada executável (em 10/11, no commit
 | `teste_cache` | 14 | seis políticas de substituição, ETP, métricas |
 | `teste_escalonador` | 12 | escalonamento de E/S |
 | `teste_desfazer` | 38 | journal, faixas protegidas, write-ahead, gravação atômica, bloqueio, conferência antes de desfazer |
-| `teste_pasta_protegida` | 13 | dono, DACL e junction da pasta do registro de disco físico |
+| `teste_pasta_protegida` | 14 | dono, DACL e junction da pasta do registro de disco físico |
 | `teste_cripto` | 11 | SHA-256 (vetores do NIST) e detecção de BitLocker |
 | `teste_diario` | 6 | diário de operações, sem conteúdo de setor |
 | `teste_busca` | 12 | busca de bytes: fronteira entre blocos, sobrepostas, UTF-16, faixa |
@@ -1177,7 +1177,7 @@ Contagem conferida em 01/12/2026, rodando cada executável (em 10/11, no commit
 | `teste_seguranca` | 10 | os defeitos da revisão "a imagem é maliciosa" (seção 4.5) |
 | `teste_fuzz` | 3 | imagens-base íntegras; 3000 imagens mutadas; mutações desfeitas |
 | `teste_cli` | 26 | o executável `disco-cli` de fora: códigos de saída, SHA-256, diário, `buscar`, `gravar` |
-| **Total** | **435** | `ctest`: 22 de 22 passaram |
+| **Total** | **437** | `ctest`: 22 de 22 passaram |
 
 Fora do `ctest` fica `tests/gui/teste_gui_disco_fisico.cpp` (seção 4.7), que
 exige administrador e um disco de teste.
@@ -1239,7 +1239,7 @@ em paralelo, commitar por caminho explícito, nunca `git add -A`.
 
 | Afirmação | Situação |
 |---|---|
-| 435 casos passam (22 executáveis, com as pendências, o acabamento, a busca, o `gravar` e a validação final) | **Verificado** em 01/12, `ctest` sequencial; 360 no `master` (`41f773e`) em 10/11 |
+| 437 casos passam (22 executáveis, com as pendências, o acabamento, a busca, o `gravar` e a validação final) | **Verificado** em 01/12, `ctest` sequencial; 360 no `master` (`41f773e`) em 10/11 |
 | Mesma suíte estável sob `ctest -j 8`, dez rodadas | **Verificado em 01/12**, com 403 casos em 21 executáveis: 10 de 10 rodadas sem falha (antes, em 03/11, com 245) |
 | Fuzzer: 3000 imagens mutadas, 0 falhas | **Verificado** em 10/11; a execução de 80 000 casos é do autor da revisão e não foi repetida |
 | Os casos de `teste_seguranca` falhavam antes da correção | **Afirmado no commit `b2ba751`**; não repetido aqui |

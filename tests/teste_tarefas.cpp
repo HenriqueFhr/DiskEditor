@@ -838,5 +838,35 @@ int main() {
         CONFERE_IGUAL(g.estatisticas().tarefasCriadas, std::size_t{0});
     }
 
+    PROVA("setores lidos vao para o PCB, e limpar tira so as terminadas") {
+        // Achado no ensaio da GUI (01/12): a coluna "setores lidos" ficava
+        // sempre em 0, e nao havia como tirar da lista as tarefas terminadas.
+        GerenciadorDeTarefas g;
+        const auto lida = g.submeter("le 24 setores", [](ContextoDeTarefa& ctx) {
+            for (int i = 0; i < 3; ++i) ctx.contarSetoresLidos(8);
+        });
+        g.aguardar(lida);
+        CONFERE_IGUAL(g.tarefa(lida)->setoresLidos, std::uint64_t{24});
+
+        std::mutex m;
+        std::condition_variable cv;
+        bool solta = false;
+        const auto viva = g.submeter("ainda rodando", [&](ContextoDeTarefa&) {
+            std::unique_lock<std::mutex> t(m);
+            cv.wait(t, [&] { return solta; });
+        });
+        CONFERE_IGUAL(g.removerTerminadas(), std::size_t{1});
+        CONFERE(!g.tarefa(lida).has_value());
+        CONFERE(g.tarefa(viva).has_value());   // a que roda continua na lista
+        {
+            std::lock_guard<std::mutex> t(m);
+            solta = true;
+        }
+        cv.notify_all();
+        g.aguardar(viva);
+        CONFERE_IGUAL(g.removerTerminadas(), std::size_t{1});
+        CONFERE(g.tarefas().empty());
+    }
+
     return prova::resultado();
 }

@@ -37,7 +37,7 @@ Conferido originalmente no `master`, commit `317f99a` (10/11), compilado numa
 
 ## 2. O que está pronto e verificado
 
-**435 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
+**437 casos de teste em 22 executáveis, todos passando** (`ctest`, 01/12), **zero avisos de compilação**, 30 comandos na CLI, 14
 painéis na GUI e 117 tópicos no modo didático (106 dos slides, 11 de extensão).
 Os 75 casos novos, os comandos `hash`, `buscar` e `gravar`, o painel do vetor
 de eventos e os dois tópicos de 01/12 vieram das pendências P1 a P4
@@ -47,7 +47,7 @@ hardware (histórico, abaixo).
 | Camada | Módulo | Casos |
 |---|---|---|
 | 0 | bytes: endianness, CRC32, GUID da UEFI, UTF-16, datas | 8 |
-| 0 | tarefas: PCB, estados, FORK/JOIN, semáforos, produtor/consumidor | 18 |
+| 0 | tarefas: PCB, estados, FORK/JOIN, semáforos, produtor/consumidor | 19 |
 | 0 | travas: grafo de alocação, Coffman, redução, prevenção, correção | 37 |
 | 0 | banqueiro: tabela P/T/M, estado seguro, sequência segura | 17 |
 | 0 | escalonador de CPU: 8 políticas, Gantt, turnaround, starvation | 28 |
@@ -57,7 +57,7 @@ hardware (histórico, abaixo).
 | 0 | SHA-256 (vetores do NIST) e detecção de BitLocker | 11 |
 | 0, 1 | diário de operações (log da aplicação) | 6 |
 | 1 | registro de desfazer (write-ahead, gravação atômica, bloqueio) e faixas protegidas | 38 |
-| 1 | pasta protegida do registro de disco físico (ACL) e a regra única de "dispositivo" | 13 |
+| 1 | pasta protegida do registro de disco físico (ACL) e a regra única de "dispositivo" | 14 |
 | 1 | busca de bytes: fronteira entre blocos, sobrepostas, UTF-16, faixa | 12 |
 | 4 | `teste_cli`: o executável `disco-cli` de fora (códigos de saída, SHA-256, diário, `buscar`, `gravar`) | 26 |
 | 2 | MBR com cadeia estendida, superfloppy e MBR protetor | 18 |
@@ -234,6 +234,23 @@ hardware (histórico, abaixo).
   - `docs/ROTEIRO_DEMONSTRACAO_GUI.md`: o roteiro da interface, passo a passo;
   - documentação (relatório, guia, arquitetura, pendências) atualizada e PDF
     de estudo regerado.
+- **01/12, ensaio da demonstração da GUI** (`scripts/preparar-demonstracao.ps1`:
+  pendrive FAT32/MBR + VHDs NTFS/MBR e NTFS/GPT), defeitos achados na tela e
+  corrigidos:
+  1. desfazer com a pasta do registro afrouxada no meio da sessão (o
+     "Continuar" do Explorer): o disco voltava e o registro não. Agora a pasta
+     é conferida **antes** de restaurar (`teste_pasta_protegida`);
+  2. painel Tarefas: carga de 1 MiB terminava antes de qualquer clique,
+     "setores lidos" sempre 0, e não havia como limpar as terminadas
+     (`teste_tarefas`);
+  3. travas: a correção automática em 5 s sumia com o impasse antes de dar
+     tempo de mostrar; na GUI o limite passou a 60 s;
+  4. **reabrir o pendrive para escrita sem fechar antes**: o disco novo não
+     conseguia travar o volume (o antigo ainda segurava a trava), pulava isso
+     em silêncio, e a gravação saía "Access is denied". A `Sessao` solta o
+     alvo antes de abrir outro, e a camada 1 recusa, com explicação, um volume
+     do disco que não pode ser travado (`teste_gui_disco_fisico`, 16/16 nos
+     dois VHDs).
 
 ## 4. O que falta
 

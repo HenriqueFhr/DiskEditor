@@ -23,6 +23,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -188,12 +191,93 @@ private:
             });
         }
 
+        ImGui::SameLine();
+        if (ImGui::Button("ver o arquivo do registro")) {
+            comRegistro(sessao, [this](RegistroDeDesfazer& r) { abrirVisualizador(r); });
+        }
+        if (ImGui::BeginItemTooltip()) {
+            ImGui::TextUnformatted(
+                "Mostra o arquivo do registro de desfazer, como esta no disco,\n"
+                "SO PARA LEITURA. No disco fisico ele fica numa pasta que so\n"
+                "administradores leem: o Bloco de notas, aberto sem elevacao,\n"
+                "recebe 'acesso negado' - e a protecao funcionando. Este\n"
+                "programa ja roda como administrador, e por isso consegue ler.");
+            ImGui::EndTooltip();
+        }
+
         if (!ultimaMensagem_.empty()) {
             ImGui::TextColored(ultimaMensagemEhErro_ ? kCorErro : kCorOk, "%s",
                                ultimaMensagem_.c_str());
         }
 
         if (pedido_) desenharConfirmacao(sessao);
+        if (mostrandoArquivo_) desenharVisualizador(sessao);
+    }
+
+    // -----------------------------------------------------------------------
+    // O arquivo do registro, so para leitura. Ninguem edita por aqui: editar o
+    // registro e justamente o que a pasta protegida existe para impedir.
+    bool mostrandoArquivo_{false};
+    std::string caminhoDoArquivo_;
+    std::string conteudoDoArquivo_;
+
+    void abrirVisualizador(const RegistroDeDesfazer& r) {
+        caminhoDoArquivo_ = r.arquivoDoRegistro();
+        conteudoDoArquivo_.clear();
+        mostrandoArquivo_ = true;
+        if (caminhoDoArquivo_.empty()) {
+            conteudoDoArquivo_ = "(este alvo mantem o registro so em memoria)";
+            return;
+        }
+        std::error_code erro;
+        if (!std::filesystem::exists(caminhoDoArquivo_, erro)) {
+            conteudoDoArquivo_ =
+                "(o arquivo ainda nao existe: ele e criado na primeira gravacao, ANTES de o "
+                "setor mudar - e o write-ahead do journal)";
+            return;
+        }
+        std::ifstream entrada(caminhoDoArquivo_, std::ios::binary);
+        if (!entrada) {
+            conteudoDoArquivo_ = "(nao foi possivel abrir o arquivo para leitura)";
+            return;
+        }
+        // Um teto, para um registro enorme nao travar a janela.
+        constexpr std::size_t kTeto = 4u * 1024u * 1024u;
+        conteudoDoArquivo_.assign(std::istreambuf_iterator<char>(entrada),
+                                  std::istreambuf_iterator<char>());
+        if (conteudoDoArquivo_.size() > kTeto) {
+            conteudoDoArquivo_.resize(kTeto);
+            conteudoDoArquivo_ += "\n... (cortado em 4 MiB)";
+        }
+    }
+
+    void desenharVisualizador(Sessao& sessao) {
+        // Modal, como o "confirmar desfazer": uma janela solta aberta de
+        // dentro de um painel ancorado nao aparecia na frente do arranjo.
+        constexpr const char* kTitulo = "Registro de desfazer - arquivo (somente leitura)";
+        if (!ImGui::IsPopupOpen(kTitulo)) ImGui::OpenPopup(kTitulo);
+        const ImVec2 tela = ImGui::GetMainViewport()->WorkSize;
+        ImGui::SetNextWindowSize(ImVec2(tela.x * 0.7f, tela.y * 0.7f), ImGuiCond_Appearing);
+        if (!ImGui::BeginPopupModal(kTitulo, &mostrandoArquivo_)) return;
+        ImGui::TextUnformatted(caminhoDoArquivo_.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("recarregar")) {
+            comRegistro(sessao, [this](RegistroDeDesfazer& r) { abrirVisualizador(r); });
+        }
+        ImGui::TextDisabled(
+            "Cada ANOTACAO e uma escrita: LBA, quantos setores, se a releitura conferiu "
+            "(VERIFICADA), se ja foi desfeita (DESFEITA) e os bytes ANTES e DEPOIS, em "
+            "hexadecimal. E texto de proposito: o registro pode ser lido e anexado ao "
+            "relatorio. So administradores o leem e gravam.");
+        ImGui::InputTextMultiline("##conteudo-do-registro", conteudoDoArquivo_.data(),
+                                  conteudoDoArquivo_.size() + 1,
+                                  ImVec2(-1.0f, -ImGui::GetFrameHeightWithSpacing()),
+                                  ImGuiInputTextFlags_ReadOnly);
+        if (ImGui::Button("fechar", ImVec2(120.0f, 0.0f))) {
+            mostrandoArquivo_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
 
     // -----------------------------------------------------------------------

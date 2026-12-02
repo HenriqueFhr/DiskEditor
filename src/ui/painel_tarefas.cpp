@@ -47,7 +47,10 @@ constexpr ImGuiTableFlags kFlagsDeTabela = ImGuiTableFlags_Borders |
 /// Quantos setores cada tarefa da carga de demonstracao le. E um numero FIXO,
 /// e nao uma fracao do disco: a carga serve para medir ocupacao do pool, nao
 /// para varrer o alvo.
-constexpr std::uint64_t kSetoresDaCarga = 2048;
+// 32 MiB por tarefa (128 MiB as quatro): num pendrive USB 2.0 a carga dura
+// alguns segundos, o bastante para SUSPENDER, RETOMAR e CANCELAR na tela. Com
+// os 1 MiB de antes, ela terminava em milissegundos, antes do clique.
+constexpr std::uint64_t kSetoresDaCarga = 65536;
 constexpr int kTarefasDaCarga = 4;
 
 [[nodiscard]] const char* nomeDoPerfil(PerfilDaTarefa p) {
@@ -145,6 +148,18 @@ private:
         }
         ImGui::SameLine();
         if (ImGui::Button("cancelar todas")) sessao.tarefas().cancelarTudo();
+        ImGui::SameLine();
+        if (ImGui::Button("limpar terminadas")) {
+            sessao.tarefas().removerTerminadas();
+            selecionada_ = 0;
+        }
+        if (ImGui::BeginItemTooltip()) {
+            ImGui::TextUnformatted(
+                "Tira da lista as tarefas ja terminadas: o descritor (PCB) e\n"
+                "liberado, como no fim da destruicao de um processo. As que\n"
+                "ainda rodam ficam. 'zerar medidas' so zera os numeros.");
+            ImGui::EndTooltip();
+        }
     }
 
     /// Carga de demonstracao. O corpo roda como tarefa, nunca no desenho.
@@ -182,6 +197,7 @@ private:
                         try {
                             ContextoDeTarefa::EmEspera espera(ctx, "lendo setores");
                             (void)dispositivo->ler(lba, 8, Prioridade::Lote);
+                            ctx.contarSetoresLidos(8);
                         } catch (const std::exception&) {
                             // Setor ilegivel nao interrompe a medida: a carga
                             // existe para medir ocupacao, nao para validar o

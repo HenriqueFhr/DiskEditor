@@ -226,8 +226,11 @@ struct RegistroDeDesfazer::Impl {
             throw EscritaNegada(
                 "registro de desfazer recusado: " + pasta.motivo +
                 ". O registro de um disco fisico so e usado de uma pasta que apenas "
-                "administradores gravam; apague-a como administrador e ela sera "
-                "recriada protegida na proxima gravacao.");
+                "administradores gravam. Causa comum: abrir a pasta no Explorer e "
+                "clicar em 'Continuar', que da ao seu usuario controle total. Para "
+                "corrigir SEM perder o registro, num terminal de administrador: "
+                "icacls \"" + arquivo.parent_path().string() +
+                "\" /remove:g <a conta citada acima>");
         }
         std::error_code erro;
         if (!arquivoTemDeExistir && !std::filesystem::exists(arquivo, erro)) return;
@@ -644,6 +647,15 @@ bool RegistroDeDesfazer::desfazer(std::uint64_t id, bool forcar) {
                 "restaurar agora destruiria dados que o registro nao conhece");
         }
     }
+    // A pasta e o arquivo do registro ainda estao protegidos? salvar(), la
+    // embaixo, faz esta conferencia - mas DEPOIS de o disco ser restaurado.
+    // Com a pasta afrouxada no meio da sessao (o "Continuar" do Explorer da
+    // ao usuario controle total), o disco voltava e o registro continuava
+    // dizendo que a escrita estava pendente. Conferir ANTES mantem disco e
+    // registro de acordo: ou os dois mudam, ou nenhum. Achado na tela, em
+    // 01/12/2026, no ensaio da demonstracao.
+    d->exigirRegistroProtegido(/*arquivoTemDeExistir=*/false);
+
     // O desfazer vai direto ao dispositivo de baixo, sem passar pelas
     // protecoes nem pela confirmacao: restaurar o conteudo original de uma
     // faixa NAO pode ser recusado por ela ser vital - e exatamente a faixa

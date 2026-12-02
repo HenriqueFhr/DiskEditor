@@ -17,7 +17,9 @@
     gravado e APAGADO - o conteudo continua nos setores, e o `buscar` acha.
 
     Travas: o disco precisa ser USB, ter entre 1 e 64 GiB, nao ser o disco do
-    sistema, e o modelo tem de conter -Modelo.
+    sistema, e o modelo tem de conter -Modelo. Com -Virtual, aceita em vez
+    disso um disco virtual (VHD anexado, barramento "File Backed Virtual") de
+    64 MiB a 64 GiB - e o que o preparar-demonstracao.ps1 usa.
 
     uso:  .\scripts\formatar-pendrive.ps1 -Disco 1 -Modelo Kingston -Formato ntfs-gpt
           ... -SemArquivos     so formata, sem os arquivos de demonstracao
@@ -28,7 +30,8 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('fat32-mbr', 'fat32-gpt', 'ntfs-mbr', 'ntfs-gpt', 'exfat-mbr', 'fat16-mbr')]
     [string]$Formato,
-    [switch]$SemArquivos
+    [switch]$SemArquivos,
+    [switch]$Virtual
 )
 $ErrorActionPreference = 'Stop'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -39,8 +42,13 @@ $sistema = (Get-Partition -DriveLetter ($env:SystemDrive.Substring(0, 1))).DiskN
 $d = Get-Disk -Number $Disco
 Write-Host "alvo: PhysicalDrive$Disco - $($d.FriendlyName), $($d.BusType), $([math]::Round($d.Size/1GB,2)) GiB"
 if ($Disco -eq $sistema) { throw "PhysicalDrive$Disco e o disco do sistema. Recusado." }
-if ($d.BusType -ne 'USB') { throw "PhysicalDrive$Disco nao e USB ($($d.BusType)). Recusado." }
-if ($d.Size -lt 1GB -or $d.Size -gt 64GB) { throw 'tamanho fora de 1-64 GiB. Recusado.' }
+if ($Virtual) {
+    if ($d.BusType -ne 'File Backed Virtual') { throw "PhysicalDrive$Disco nao e um disco virtual ($($d.BusType)). Recusado." }
+    if ($d.Size -lt 64MB -or $d.Size -gt 64GB) { throw 'tamanho fora de 64 MiB - 64 GiB. Recusado.' }
+} else {
+    if ($d.BusType -ne 'USB') { throw "PhysicalDrive$Disco nao e USB ($($d.BusType)). Recusado." }
+    if ($d.Size -lt 1GB -or $d.Size -gt 64GB) { throw 'tamanho fora de 1-64 GiB. Recusado.' }
+}
 if ($d.FriendlyName -notlike "*$Modelo*") { throw "o modelo '$($d.FriendlyName)' nao contem '$Modelo'. Recusado." }
 
 $sistemaDeArquivos, $tabela = $Formato.Split('-')
@@ -53,7 +61,10 @@ Get-Process diskeditor, disco-cli -ErrorAction SilentlyContinue | ForEach-Object
 }
 
 Write-Host "formatando em $fs sobre $estilo ..."
-Clear-Disk -Number $Disco -RemoveData -RemoveOEM -Confirm:$false
+# Um VHD recem-criado ja chega RAW, e o Clear-Disk recusa disco nao inicializado.
+if ((Get-Disk -Number $Disco).PartitionStyle -ne 'RAW') {
+    Clear-Disk -Number $Disco -RemoveData -RemoveOEM -Confirm:$false
+}
 # Disco fixo volta a RAW e pede Initialize-Disk; midia removivel continua
 # inicializada e troca de estilo com Set-Disk.
 $atual = (Get-Disk -Number $Disco).PartitionStyle
@@ -81,7 +92,17 @@ if (-not $SemArquivos) {
     $v = "${letra}:\"
     Set-Content -Encoding ascii -Path "$v\LEIAME.TXT" -Value 'Gravado pelo Windows para o DiskEditor ler.'
     Set-Content -Encoding ascii -Path "$v\Um nome de arquivo bem comprido para o VFAT.txt" -Value 'nome longo'
-    Set-Content -Encoding ascii -Path "$v\SEGREDO.TXT" -Value 'ARQUIVO CONFIDENCIAL - este arquivo sera apagado'
+    # SEGREDO.TXT tem 8 KiB (grande demais para ficar residente no registro
+    # da MFT) e e gravado direto no disco: assim o conteudo chega a um cluster
+    # antes de o arquivo ser apagado, e o `buscar` o acha sempre, no FAT e no
+    # NTFS. Pequeno e so em cache, o NTFS as vezes nem gravava o registro.
+    $segredo = [Text.Encoding]::ASCII.GetBytes(('ARQUIVO CONFIDENCIAL - este arquivo sera apagado. ' * 170).Substring(0, 8192))
+    $arq = New-Object IO.FileStream ("$v\SEGREDO.TXT", [IO.FileMode]::Create, [IO.FileAccess]::Write,
+        [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
+    $arq.Write($segredo, 0, $segredo.Length)
+    $arq.Flush($true)
+    $arq.Close()
+    Write-VolumeCache -DriveLetter $letra
     New-Item -ItemType Directory -Path "$v\PASTA" -Force | Out-Null
     for ($i = 0; $i -lt 8; $i++) { [IO.File]::WriteAllBytes("$v\PASTA\BLOCO$i.BIN", (New-Object byte[] (64KB))) }
     for ($i = 0; $i -lt 8; $i += 2) { Remove-Item "$v\PASTA\BLOCO$i.BIN" }

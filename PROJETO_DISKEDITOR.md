@@ -14,7 +14,7 @@ Versão de 31/10/2026 (revisão da versão de 29/10, conferida contra o código)
 >   volta ao original;
 > - relatório final e roteiros de apresentação.
 >
-> Hoje são 435 casos em 22 executáveis, 30 comandos e 14 painéis. O estado
+> Hoje são 437 casos em 22 executáveis, 30 comandos e 14 painéis. O estado
 > atual está em `docs/RELATORIO_FINAL.md` (seção 5.4), `docs/GUIA_DO_PROJETO.md`
 > e `docs/RETOMAR.md`, e os logs dos testes em hardware em `docs/evidencias/`.
 

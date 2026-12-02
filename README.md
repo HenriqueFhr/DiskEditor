@@ -173,6 +173,7 @@ pelo Windows em FAT32 e NTFS, sobre MBR e GPT. Os logs ficam em
 | `scripts\teste-alvo-fisico.ps1 [-Disco N] [-Rapido]` | o roteiro completo num VHD (padrão) ou num pendrive |
 | `scripts\teste-gui-disco-fisico.ps1 -Disco N -Modelo X` | a GUI gravando e desfazendo no pendrive, conferida pela CLI |
 | `scripts\formatar-pendrive.ps1 -Disco N -Modelo X -Formato fat32-mbr` | deixa o pendrive num formato pré-definido, com arquivos de demonstração (**apaga o pendrive**) |
+| `scripts\preparar-demonstracao.ps1 -Disco N -Modelo X` | prepara a demonstração da GUI: pendrive em FAT32/MBR e dois VHDs em NTFS/MBR e NTFS/GPT (**apaga o pendrive**; `-Remover` apaga os VHDs depois) |
 
 Os scripts que apagam recusam disco que não seja USB, que seja o disco do
 sistema ou cujo modelo não contenha `-Modelo`.
@@ -188,7 +189,7 @@ src/arquivos/      camada 3  FAT32, NTFS
 src/didatico/      base que liga conceito do slide ↔ estrutura real ↔ medida
 src/cli/           camada 4  linha de comando
 src/ui/            camada 4  interface gráfica
-tests/             435 casos de teste em 22 executáveis (+ tests/gui/, fora do ctest)
+tests/             437 casos de teste em 22 executáveis (+ tests/gui/, fora do ctest)
 scripts/           testes em hardware real e preparação do pendrive
 docs/              ARQUITETURA.md (o contrato), RELATORIO_FINAL.md, GUIA_DO_PROJETO.md,
                    ROTEIRO_APRESENTACAO.md (CLI), ROTEIRO_DEMONSTRACAO_GUI.md,
@@ -207,7 +208,7 @@ vínculo ao plano de ensino, está em
 .\compilar.ps1 -Testar
 ```
 
-435 casos em 22 executáveis, sem framework externo. As estruturas de disco são
+437 casos em 22 executáveis, sem framework externo. As estruturas de disco são
 fabricadas byte a byte nos próprios testes, inclusive um volume NTFS mínimo mas
 válido, com *fixup* aplicado. Um fuzzer muta 3000 imagens, e o `teste_cli`
 roda o próprio `disco-cli` de fora. Em 01/12/2026 o leitor foi conferido também

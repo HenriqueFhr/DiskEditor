@@ -10,6 +10,16 @@
 // tabela de arquivos, mapa de ocupacao, busca no disco inteiro); esse vai para
 // o gerenciador de tarefas. Uma leitura limitada e sob demanda, nao.
 //
+// Sobre a edicao pelo teclado (desde 02/12/2026, pedido depois da
+// apresentacao): com um byte selecionado e a grade em foco,
+//   * na coluna HEX, digitar dois digitos hexadecimais troca o byte;
+//   * na coluna de TEXTO (clique numa letra), digitar a letra troca o byte
+//     pelo codigo ASCII dela - nao e preciso saber a tabela de cabeca;
+//   * Tab / seta direita vao ao proximo byte, Shift+Tab / seta esquerda ao
+//     anterior, setas para cima e para baixo pulam uma linha, Esc solta.
+// O campo "novo valor (texto)" escreve uma palavra inteira a partir do byte
+// selecionado.
+//
 // Sobre a edicao: os bytes alterados ficam num buffer local e so vao ao disco
 // quando o usuario confirma. A gravacao e de setores inteiros, por
 // leitura-modificacao-escrita, e passa pelo registro de desfazer - que guarda o
@@ -56,12 +66,22 @@ public:
         garantirCarregado(sessao);
 
         ImGui::Separator();
-        desenharGrade(sessao);
+        desenharGrade(sessao, !info->somenteLeitura);
         ImGui::Separator();
         desenharRodape(sessao);
     }
 
 private:
+    /// Em qual coluna o usuario esta editando: digitos hex ou letras.
+    enum class Coluna { Hex, Texto };
+    Coluna coluna_{Coluna::Hex};
+    /// Primeiro digito hexadecimal ja digitado (-1: nenhum). O byte so muda
+    /// no segundo digito, como num editor hexadecimal comum.
+    int nibble_{-1};
+    /// Pede para a grade rolar ate o byte selecionado (movimento pelo teclado).
+    bool rolar_{false};
+    char entradaTexto_[128]{};
+
     std::size_t bps_{512};
     Lba lbaCarregado_{0};
     bool carregado_{false};
@@ -186,7 +206,7 @@ private:
     }
 
     // -----------------------------------------------------------------------
-    void desenharGrade(Sessao& sessao) {
+    void desenharGrade(Sessao& sessao, bool podeEscrever) {
         if (bytes_.empty()) {
             ImGui::TextDisabled("sem dados - setor ilegivel ou fora do alvo");
             return;
@@ -195,7 +215,13 @@ private:
         const auto entrada = sessao.entradaSelecionada();
         const std::uint64_t offsetBase = lbaCarregado_ * bps_;
 
-        if (ImGui::BeginChild("grade", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 4))) {
+        // NoNavInputs: as setas e o Tab desta grade sao do editor (proximo
+        // byte), e nao da navegacao de foco entre widgets da interface.
+        if (ImGui::BeginChild("grade", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 5),
+                              ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs)) {
+            if (ImGui::IsWindowFocused() && !ImGui::GetIO().WantTextInput) {
+                tratarTeclado(podeEscrever);
+            }
             for (std::size_t linha = 0; linha * kBytesPorLinha < bytes_.size(); ++linha) {
                 const std::size_t inicio = linha * kBytesPorLinha;
 
@@ -226,20 +252,31 @@ private:
                     desenharByte(pos);
                 }
 
-                // Coluna de texto.
+                // Coluna de texto. Clicar numa letra seleciona o byte para
+                // edicao por LETRAS: digitar 'S' grava 0x53.
                 ImGui::SameLine(0.0f, 0.0f);
                 ImGui::Text("  |");
                 for (std::size_t i = 0; i < kBytesPorLinha; ++i) {
                     const std::size_t pos = inicio + i;
                     if (pos >= bytes_.size()) break;
                     const auto v = valorEm(pos);
-                    const char c = (v >= 0x20 && v < 0x7F) ? static_cast<char>(v) : '.';
+                    const char c[2] = {(v >= 0x20 && v < 0x7F) ? static_cast<char>(v) : '.', '\0'};
                     ImGui::SameLine(0.0f, 0.0f);
-                    if (alteracoes_.count(pos) != 0) {
-                        ImGui::TextColored(ImVec4(0.98f, 0.75f, 0.30f, 1.0f), "%c", c);
-                    } else {
-                        ImGui::Text("%c", c);
+                    if (temSelecao_ && pos == selecionado_) {
+                        const ImVec2 p = ImGui::GetCursorScreenPos();
+                        const ImVec2 t = ImGui::CalcTextSize("W");
+                        ImGui::GetWindowDrawList()->AddRectFilled(
+                            p, ImVec2(p.x + t.x, p.y + t.y),
+                            ImGui::GetColorU32(coluna_ == Coluna::Texto
+                                                   ? ImVec4(0.25f, 0.45f, 0.70f, 1.0f)
+                                                   : ImVec4(0.25f, 0.30f, 0.40f, 1.0f)));
                     }
+                    if (alteracoes_.count(pos) != 0) {
+                        ImGui::TextColored(ImVec4(0.98f, 0.75f, 0.30f, 1.0f), "%s", c);
+                    } else {
+                        ImGui::TextUnformatted(c);
+                    }
+                    if (ImGui::IsItemClicked()) selecionar(pos, Coluna::Texto);
                 }
                 ImGui::SameLine(0.0f, 0.0f);
                 ImGui::Text("|");
@@ -270,18 +307,25 @@ private:
         }
 
         char rotulo[24];
-        std::snprintf(rotulo, sizeof rotulo, "%02X##b%zu", valorEm(pos), pos);
+        if (selecionado && nibble_ >= 0) {
+            // Meio byte digitado: mostra o primeiro digito e espera o segundo.
+            std::snprintf(rotulo, sizeof rotulo, "%X_##b%zu", static_cast<unsigned>(nibble_), pos);
+        } else {
+            std::snprintf(rotulo, sizeof rotulo, "%02X##b%zu", valorEm(pos), pos);
+        }
         if (selecionado) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.45f, 0.70f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, coluna_ == Coluna::Hex
+                                                       ? ImVec4(0.25f, 0.45f, 0.70f, 1.0f)
+                                                       : ImVec4(0.25f, 0.30f, 0.40f, 1.0f));
+            if (rolar_) {
+                ImGui::SetScrollHereY(0.5f);
+                rolar_ = false;
+            }
         } else {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         }
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1.0f, 0.0f));
-        if (ImGui::SmallButton(rotulo)) {
-            selecionado_ = pos;
-            temSelecao_ = true;
-            std::snprintf(entradaHex_, sizeof entradaHex_, "%02X", valorEm(pos));
-        }
+        if (ImGui::SmallButton(rotulo)) selecionar(pos, Coluna::Hex);
         ImGui::PopStyleVar();
         ImGui::PopStyleColor(2);
         ImGui::SameLine(0.0f, 0.0f);
@@ -312,10 +356,35 @@ private:
                 }
                 ImGui::SameLine();
                 if (ImGui::Button("alterar")) aplicarEdicao();
+                ImGui::SameLine();
+                ImGui::TextDisabled("|");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(220.0f);
+                if (ImGui::InputText("novo valor (texto)", entradaTexto_, sizeof entradaTexto_,
+                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    escreverTexto();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("escrever texto")) escreverTexto();
+                if (ImGui::BeginItemTooltip()) {
+                    ImGui::TextUnformatted(
+                        "Escreve o texto a partir do byte selecionado, um byte por\n"
+                        "letra (o codigo ASCII de cada uma). Fica pendente, como\n"
+                        "qualquer alteracao, ate 'gravar no disco'.");
+                    ImGui::EndTooltip();
+                }
             }
+            ImGui::TextDisabled(
+                info->somenteLeitura
+                    ? "Tab/setas: proximo byte  |  Esc: soltar  |  somente leitura"
+                    : (coluna_ == Coluna::Hex
+                           ? "coluna HEX: digite 2 digitos (ex.: 4 1 = 'A')  |  Tab/setas: "
+                             "proximo byte  |  clique numa letra para editar por TEXTO"
+                           : "coluna TEXTO: digite as letras  |  Tab/setas: proximo byte  |  "
+                             "clique num byte hex para editar em HEX"));
         } else {
-            ImGui::TextDisabled("clique num byte para inspecionar"
-                                " (e, com a escrita liberada, alterar)");
+            ImGui::TextDisabled("clique num byte (ou numa letra da coluna de texto) para"
+                                " inspecionar e, com a escrita liberada, alterar");
         }
 
         if (!recusaDaGravacao_.empty()) {
@@ -343,17 +412,102 @@ private:
         if (pedindoConfirmacao_) desenharConfirmacao(sessao);
     }
 
+    void selecionar(std::size_t pos, Coluna coluna) {
+        if (pos >= bytes_.size()) return;
+        selecionado_ = pos;
+        temSelecao_ = true;
+        coluna_ = coluna;
+        nibble_ = -1;
+        std::snprintf(entradaHex_, sizeof entradaHex_, "%02X", valorEm(pos));
+    }
+
+    /// Troca o byte na memoria (pendente ate "gravar no disco"). Voltar ao
+    /// valor original desfaz a pendencia.
+    void definir(std::size_t pos, std::byte valor) {
+        if (pos >= bytes_.size()) return;
+        if (valor == bytes_[pos]) {
+            alteracoes_.erase(pos);
+        } else {
+            alteracoes_[pos] = valor;
+        }
+    }
+
+    /// Move a selecao, sem sair da janela carregada (trocar de setor
+    /// descartaria as alteracoes pendentes).
+    void mover(long long delta) {
+        if (!temSelecao_ || bytes_.empty()) return;
+        const long long ultimo = static_cast<long long>(bytes_.size()) - 1;
+        const long long novo =
+            std::clamp(static_cast<long long>(selecionado_) + delta, 0LL, ultimo);
+        selecionar(static_cast<std::size_t>(novo), coluna_);
+        rolar_ = true;
+    }
+
+    static int digitoHex(unsigned c) {
+        if (c >= '0' && c <= '9') return static_cast<int>(c - '0');
+        if (c >= 'a' && c <= 'f') return static_cast<int>(c - 'a' + 10);
+        if (c >= 'A' && c <= 'F') return static_cast<int>(c - 'A' + 10);
+        return -1;
+    }
+
+    void tratarTeclado(bool podeEscrever) {
+        if (!temSelecao_ || bytes_.empty()) return;
+        const ImGuiIO& io = ImGui::GetIO();
+
+        if (ImGui::IsKeyPressed(ImGuiKey_Tab)) mover(io.KeyShift ? -1 : 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) mover(1);
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) mover(-1);
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) mover(static_cast<long long>(kBytesPorLinha));
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) mover(-static_cast<long long>(kBytesPorLinha));
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            temSelecao_ = false;
+            nibble_ = -1;
+            return;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
+            if (nibble_ >= 0) {
+                nibble_ = -1;   // desiste do digito pela metade
+            } else {
+                mover(-1);
+            }
+        }
+        if (!podeEscrever) return;
+
+        for (const ImWchar ch : io.InputQueueCharacters) {
+            const auto c = static_cast<unsigned>(ch);
+            if (coluna_ == Coluna::Texto) {
+                if (c < 0x20 || c >= 0x7F) continue;   // so ASCII imprimivel
+                definir(selecionado_, static_cast<std::byte>(c));
+                mover(1);
+            } else {
+                const int d = digitoHex(c);
+                if (d < 0) continue;
+                if (nibble_ < 0) {
+                    nibble_ = d;
+                } else {
+                    definir(selecionado_, static_cast<std::byte>((nibble_ << 4) | d));
+                    nibble_ = -1;
+                    mover(1);
+                }
+            }
+        }
+    }
+
+    void escreverTexto() {
+        if (!temSelecao_) return;
+        std::size_t pos = selecionado_;
+        for (const char* p = entradaTexto_; *p != '\0' && pos < bytes_.size(); ++p, ++pos) {
+            definir(pos, static_cast<std::byte>(static_cast<unsigned char>(*p)));
+        }
+        selecionar(std::min(pos, bytes_.size() - 1), Coluna::Texto);
+        rolar_ = true;
+    }
+
     void aplicarEdicao() {
         unsigned novo = 0;
         if (std::sscanf(entradaHex_, "%x", &novo) != 1) return;
         if (!temSelecao_ || selecionado_ >= bytes_.size()) return;
-
-        const auto valor = static_cast<std::byte>(novo & 0xFFu);
-        if (valor == bytes_[selecionado_]) {
-            alteracoes_.erase(selecionado_);   // voltou ao original
-        } else {
-            alteracoes_[selecionado_] = valor;
-        }
+        definir(selecionado_, static_cast<std::byte>(novo & 0xFFu));
     }
 
     void desenharConfirmacao(Sessao& sessao) {

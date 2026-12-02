@@ -41,6 +41,8 @@ PhysicalDrive*.desfazer.txt
 
 # Excecao: a documentacao de estudo interno gerada por scripts/gerar-pdf-estudo.py
 !docs/DiskEditor_Estudo_Interno.pdf
+# e o roteiro da demonstracao da GUI, em PDF para ler na apresentacao
+!docs/ROTEIRO_DEMONSTRACAO_GUI.pdf
 
 # Saidas dos scripts de teste em alvo fisico (as evidencias ficam em docs/evidencias/)
 /teste-*.log

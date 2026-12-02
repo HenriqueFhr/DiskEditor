@@ -244,7 +244,11 @@ protegida: **21 executáveis e 403 casos**. Ainda em 01/12, a busca de bytes
 dia acrescentou 3 (registro atômico, offset perto de 2^64, diário sem o
 conteúdo do argv): **425 casos**; o registro ilegível que bloqueia a escrita
 e a opção sem valor distinguida de `=1` levaram a **429**; o teste em
-hardware real (pendrive, disco do sistema) acrescentou 6: **435**. Fora do
+hardware real (pendrive, disco do sistema) acrescentou 6: **435**; o ensaio da
+demonstração da GUI achou o desfazer com a pasta do registro afrouxada no meio
+da sessão (o disco voltava e o registro não), corrigido com 1 caso: **436**; e
+o painel de tarefas, com "setores lidos" sempre em 0 e sem como limpar as
+terminadas, mais 1: **437**. Fora do
 `ctest` há `tests/gui/teste_gui_disco_fisico.cpp`, que compila a `Sessao` da
 GUI e grava num disco físico. Ele exige administrador e um disco de teste e
 roda por `scripts/teste-gui-disco-fisico.ps1`. Fica em `tests/gui/` para não

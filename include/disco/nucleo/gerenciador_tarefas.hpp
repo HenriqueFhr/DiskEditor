@@ -294,6 +294,8 @@ public:
     [[nodiscard]] virtual bool cancelada() const = 0;
     virtual void relatarProgresso(std::uint64_t feitos, std::uint64_t totais) = 0;
     virtual void relatarMensagem(std::string texto) = 0;
+    /// Soma setores lidos ao PCB: o "contexto de software" (quotas) dos slides.
+    virtual void contarSetoresLidos(std::uint64_t quantidade) = 0;
 
     /// Marca a transicao execucao -> espera e, ao sair de escopo, espera ->
     /// pronta. Usar em volta de qualquer bloqueio em E/S.
@@ -382,6 +384,12 @@ public:
     [[nodiscard]] std::vector<EventoDaTarefa> eventos() const;
     [[nodiscard]] EstatisticasDeTarefas estatisticas() const;
     void zerarEstatisticas();
+
+    /// Tira da lista de processos conhecidos as tarefas ja TERMINADAS (o
+    /// descritor e liberado, como no fim da sequencia de destruicao do slide
+    /// 08). As que ainda rodam, esperam ou estao prontas ficam. Devolve
+    /// quantas sairam.
+    std::size_t removerTerminadas();
 
     /// As listas encadeadas de prontos e de espera dos slides, na ordem em que
     /// o gerenciador as mantem.

@@ -235,6 +235,32 @@ int main() {
         fs::remove(imagem);
     }
 
+    PROVA("pasta afrouxada no meio da sessao: o desfazer recusa ANTES de tocar o disco") {
+        // O caso achado no ensaio de 01/12: gravar com a pasta protegida, o
+        // Explorer ("Continuar") dar controle total ao usuario, e entao
+        // desfazer. Antes, o disco voltava e o registro seguia "pendente".
+        const auto imagem = fabricarImagem("diskeditor_pp_4.img");
+        const auto pasta = pastaNova("diskeditor_pp_reg4");
+        const auto arquivo = pasta / "PhysicalDrive9.desfazer.txt";
+        {
+            auto meio = disco::abrirImagem(imagem, true);
+            disco::RegistroDeDesfazer reg(meio, configProtegida(arquivo, eu));
+            escrever(reg, 7, setorCheio(0x5A));
+            CONFERE(trocarDacl(pasta, L"D:P(A;OICI;FA;;;" + largo(eu) + L")(A;OICI;FA;;;WD)"));
+            CONFERE_LANCA(reg.desfazer(1), disco::EscritaNegada);
+            // Disco e registro continuam de acordo: a escrita segue no disco
+            // e a anotacao segue pendente.
+            CONFERE(meio->ler(7, 1) == setorCheio(0x5A));
+            CONFERE(!reg.anotacoes().front().desfeita);
+            // Com a pasta protegida de novo, o mesmo desfazer funciona.
+            CONFERE(trocarDacl(pasta, L"D:P(A;OICI;FA;;;" + largo(eu) + L")"));
+            CONFERE(reg.desfazer(1));
+            CONFERE(meio->ler(7, 1) == setorCheio(0x11));
+        }
+        fs::remove_all(pasta);
+        fs::remove(imagem);
+    }
+
     PROVA("imagem continua sem exigencia: o registro fica ao lado dela") {
         CONFERE(!disco::alvoEhDispositivo("teste.img"));
         CONFERE(!disco::alvoEhDispositivo("C:\\imagens\\teste.img"));

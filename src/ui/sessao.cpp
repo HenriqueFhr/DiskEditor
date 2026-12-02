@@ -24,6 +24,19 @@
 
 namespace disco::ui {
 
+namespace {
+/// As travas da GUI esperam 60 s antes de a deteccao periodica corrigir um
+/// impasse sozinha. Com os 5 s padrao, o impasse provocado na tela sumia
+/// antes de dar tempo de mostrar o grafo, as quatro condicoes e o botao
+/// "corrigir impasse" (achado no ensaio de 01/12/2026). A prevencao continua
+/// ligada por padrao: o impasse so acontece quando ela e desmarcada.
+GerenciadorDeTravas::Config configDasTravasDaGui() {
+    GerenciadorDeTravas::Config c;
+    c.limiteDeEsperaMs = 60000;
+    return c;
+}
+}  // namespace
+
 struct Sessao::Impl {
     mutable std::mutex mutex;
 
@@ -38,7 +51,7 @@ struct Sessao::Impl {
 
     // camada 0
     GerenciadorDeTarefas tarefas;
-    GerenciadorDeTravas travas;
+    GerenciadorDeTravas travas{configDasTravasDaGui()};
 
     // navegacao, compartilhada entre os paineis
     std::string caminho{"\\"};
@@ -107,6 +120,8 @@ void Sessao::abrirImagem(const std::string& caminho, bool permitirEscrita) {
     // impediria a propria tarefa de progredir ate o cancelamento.
     d->tarefas.cancelarTudo();
     d->tarefas.aguardarTodas();
+    // O alvo atual e solto ANTES de abrir o novo (ver abrirDiscoFisico).
+    fechar();
 
     auto meio = disco::abrirImagem(caminho, permitirEscrita);
     // O registro de desfazer vai para o MESMO arquivo que a CLI usa,
@@ -136,6 +151,14 @@ void Sessao::abrirImagem(const std::string& caminho, bool permitirEscrita) {
 void Sessao::abrirDiscoFisico(const std::string& caminho, bool permitirEscrita) {
     d->tarefas.cancelarTudo();
     d->tarefas.aguardarTodas();
+
+    // O alvo atual e solto ANTES de abrir o novo. Reabrir o mesmo pendrive
+    // para escrita sem fechar antes criava o disco novo enquanto o antigo
+    // ainda segurava a trava do volume: o novo nao conseguia trava-lo, e
+    // quando o antigo era destruido o Windows remontava o volume - e a
+    // gravacao seguinte saia "Access is denied". Achado no ensaio de
+    // 01/12/2026. Se a abertura nova falhar, fica sem alvo, o que e explicito.
+    fechar();
 
     // O disco do sistema nunca tem a escrita liberada, mesmo que pedida. Nao e
     // conservadorismo: o Windows recusaria a gravacao de todo modo, e abrir com
