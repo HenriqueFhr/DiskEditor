@@ -30,6 +30,16 @@ invocada: até a imagem de teste é construída byte a byte pelo próprio projet
 
 ## Compilar
 
+**Depois de clonar**, baixe a biblioteca de interface, que não vai no
+repositório (é código de terceiros, na versão fixada):
+
+```powershell
+git clone --depth 1 --branch v1.92.9b-docking https://github.com/ocornut/imgui external/imgui
+```
+
+Sem ela, a CLI, a biblioteca e os testes compilam normalmente; só a interface
+gráfica fica de fora, e o CMake avisa com este mesmo comando.
+
 O toolchain é **portátil** e não é instalado no sistema: GCC 14, CMake, Ninja e
 GDB ficam em `C:\Users\henri\devtools`. Para remover, apague a pasta.
 
