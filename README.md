@@ -1,212 +1,182 @@
 # DiskEditor
 
-Ferramenta que acessa o disco **abaixo do sistema de arquivos**. Em vez de pedir
-ao sistema operacional "abra o arquivo X", ela pede "entregue o setor N" e
-interpreta os bytes por conta própria — reimplementando em espaço de usuário o
-trabalho que o driver de sistema de arquivos do núcleo faz internamente.
+Editor de disco que trabalha **abaixo do sistema de arquivos**. Em vez de pedir
+ao Windows "abra o arquivo X", ele pede "me entregue o setor N" e interpreta os
+bytes por conta própria: **MBR, GPT, FAT32 e NTFS**.
 
-**Trabalho Final — Sistemas Operacionais (CMP.185.0.1) — 2026/2**
-Universidade Regional de Blumenau — FURB · Prof. Danton Cavalcanti Franco Junior
+Trabalho Final de Sistemas Operacionais (CMP.185.0.1), FURB, 2026/2.
+
+- Lê partições (MBR e GPT, com os dois CRC32), navega pastas e arquivos em
+  FAT32 e NTFS, mostra os clusters de cada arquivo, o espaço livre e os
+  arquivos apagados.
+- Edita bytes direto no disco **com segurança**: somente leitura por padrão,
+  estruturas vitais protegidas, registro de desfazer gravado **antes** de cada
+  escrita e conferência depois.
+- Torna executáveis os conceitos da disciplina: cache de setores como memória
+  virtual, escalonamento de E/S e de CPU, processos (PCB), deadlock, banqueiro
+  e o vetor de interrupções.
+
+Dois programas: **`diskeditor.exe`** (interface gráfica) e **`disco-cli.exe`**
+(linha de comando, faz o mesmo que a interface e serve para testes).
 
 ---
 
-## O que ela faz
-
-- **Mapeia o disco**: tabela de partições MBR e GPT, com validação dos dois CRC32
-  da GPT e comparação com a cópia de segurança; ocupação de cada volume.
-- **Navega por caminhos** lendo as estruturas do sistema de arquivos direto do
-  disco, em **FAT32** e **NTFS**, sem usar a API de arquivos do Windows.
-- **Mostra os clusters** de cada arquivo, em ordem, com o LBA correspondente, as
-  descontinuidades e o desperdício do último cluster.
-- **Mostra o hexadecimal** de qualquer setor, cluster ou arquivo.
-- **Edita bytes** direto no disco, com registro de desfazer, faixas protegidas,
-  confirmação e verificação após gravar.
-- **Torna executável** boa parte da ementa da disciplina — cache com políticas de
-  substituição, escalonamento de E/S, processos e tarefas, produtor/consumidor,
-  deadlock e banqueiro — medindo os números em vez de apenas descrevê-los.
-
-Nenhuma biblioteca externa além da biblioteca de interface gráfica. Nenhuma ferramenta de terceiros é
-invocada: até a imagem de teste é construída byte a byte pelo próprio projeto.
-
 ## Compilar
 
-O repositório tem **tudo** o que a compilação precisa: depois de clonar, é só
-compilar. A biblioteca de interface gráfica (Dear ImGui v1.92.9b-docking,
-licença MIT) está em `external/imgui`, só com os arquivos que o projeto usa e
-com a licença dela. Os painéis, o arranjo e a lógica da interface são do
-projeto, em `src/ui/`.
-
-O toolchain é **portátil** e não é instalado no sistema: GCC 14, CMake, Ninja e
-GDB ficam em `C:\Users\henri\devtools`. Para remover, apague a pasta.
+Requisitos: **Windows 10 ou 11**, **GCC 14 (MinGW-w64)**, **CMake 3.25+** e
+**Ninja**. Nenhuma outra dependência: a biblioteca de interface já vem no
+repositório.
 
 ```powershell
-.\compilar.ps1                      # tudo
-.\compilar.ps1 -Alvo disco-cli      # só a linha de comando
-.\compilar.ps1 -Alvo teste_ntfs     # um teste
-.\compilar.ps1 -Testar              # compila e roda os testes
-.\compilar.ps1 -Limpar              # reconfigura do zero
+git clone https://github.com/HenriqueFhr/DiskEditor.git
+cd DiskEditor
+.\compilar.ps1 -Testar
 ```
 
-Saem dois executáveis **estaticamente ligados**, que rodam em qualquer Windows
-sem instalar nada:
+O script acha as ferramentas no `PATH` (ou numa pasta indicada com
+`-Ferramentas <pasta>`), compila em `build\` e roda os testes. Saem dois
+executáveis **estáticos**, que rodam em qualquer Windows sem instalar nada:
 
 | Executável | O que é |
 |---|---|
-| `build\diskeditor.exe` | Interface gráfica, com painéis ancoráveis |
-| `build\disco-cli.exe` | Linha de comando — faz tudo o que a interface faz, e serve para teste e para copiar resultados |
+| `build\diskeditor.exe` | interface gráfica |
+| `build\disco-cli.exe` | linha de comando |
 
-## Começar
+Outras opções: `.\compilar.ps1 -Alvo diskeditor` (só a GUI), `-Alvo disco-cli`
+(só a CLI), `-Limpar` (reconfigura do zero).
+
+---
+
+## Primeiros passos: uma imagem de teste
+
+Para experimentar sem tocar em nenhum disco real, crie uma imagem FAT32 de
+64 MiB, construída byte a byte pelo próprio programa:
 
 ```powershell
-# cria uma imagem FAT32 de demonstração, byte a byte
 .\build\disco-cli.exe criar-imagem demo.img --tamanho=64
-
-.\build\disco-cli.exe particoes demo.img
-.\build\disco-cli.exe ls        demo.img --particao=1 --apagados
-.\build\disco-cli.exe clusters  demo.img "\RELATORI.TXT" --particao=1
-.\build\disco-cli.exe livres    demo.img --particao=1
-
-# a interface gráfica abre direto num alvo
-.\build\diskeditor.exe demo.img
 ```
 
-A imagem de demonstração tem, de propósito: um arquivo **fragmentado** em 12
-clusters, um com **nome longo**, um **apagado**, e subdiretórios em dois níveis.
+Ela tem de propósito um arquivo fragmentado, um com nome longo, um apagado e
+subpastas. Uma imagem **não exige administrador**.
 
-## Comandos
+---
 
-### Dispositivo e partições
+## Usar a interface gráfica
 
-| Comando | O que faz |
-|---|---|
-| `discos` | Lista os discos físicos e a geometria de cada um. **Não exige administrador.** |
-| `info <alvo>` | Geometria e identificação de um alvo. |
-| `hex <alvo> <lba> [-n N]` | Hexdump de um ou mais setores. |
-| `particoes <alvo> [--detalhe]` | MBR e GPT, com os CRC32, a cópia de segurança, as lacunas e o alinhamento de 1 MiB. |
+```powershell
+.\build\diskeditor.exe demo.img        # abre a imagem, somente leitura
+.\build\diskeditor.exe                 # abre vazia; escolha o alvo no painel Dispositivo
+```
 
-### Sistema de arquivos
+**Abrir um alvo (painel Dispositivo)**
+- **Imagem:** digite o caminho ou use **procurar...**, e clique em **abrir**.
+- **Disco físico** (pendrive, disco virtual VHD): abra o programa com **clique
+  direito → Executar como administrador** e clique em **abrir** na linha do
+  disco. A barra de estado mostra `administrador` ou `usuario comum`.
+- Para **editar**, marque **liberar escrita** **antes** de clicar em abrir. O
+  disco do sistema abre sempre somente para leitura.
+- Para ver arquivos, clique em **montar** na partição.
 
-| Comando | O que faz |
-|---|---|
-| `volume <alvo>` | Resumo do volume e o setor de boot campo a campo. |
-| `ls <alvo> [caminho] [--apagados]` | Lista um diretório lido do disco cru. |
-| `cat <alvo> <caminho> [--hex]` | Conteúdo de um arquivo, seguindo a alocação. |
-| `clusters <alvo> <caminho>` | Cluster / LBA / offset, fragmentação e slack. |
-| `alocacao <alvo> <caminho>` | Os três esquemas dos slides sobre a estrutura real. |
-| `slack <alvo> <caminho>` | Fragmentação interna, com hexdump dos bytes desperdiçados. |
-| `dono <alvo> <cluster>` | De qual arquivo é um cluster (a pergunta inversa). |
-| `livres <alvo>` | Espaço livre nas três representações dos slides. |
-| `mapa <alvo>` | Mapa de ocupação de clusters. |
-| `metadados <alvo>` | Os arquivos do próprio sistema de arquivos (`$MFT`, `$Bitmap`, FAT1...). |
+**Os painéis** (menu **Paineis**)
 
-### Edição
+| Grupo | Painéis | Para quê |
+|---|---|---|
+| 1. Dispositivo | Dispositivo, Desfazer e protecao, Cache de setores, Escalonador de E/S | abrir o alvo, o registro de desfazer e as áreas protegidas, o cache e a fila de E/S |
+| 2. Particoes | Particoes | MBR/GPT, CRC32, cópia de segurança, alinhamento |
+| 3. Arquivos | Navegacao, Clusters do arquivo, Mapa de ocupacao | pastas e arquivos (com **incluir apagados**), clusters e fragmentação, mapa do volume |
+| 4. Hexadecimal | Hexadecimal | os bytes de qualquer setor, e a edição |
+| 0. Concorrencia | Escalonador de CPU, Tarefas, Travas e impasses, Vetor de eventos | processos, deadlock e banqueiro, interrupções |
 
-| Comando | O que faz |
-|---|---|
-| `criar-imagem <saida> [--tamanho=MiB]` | Gera uma imagem FAT32 válida byte a byte. |
-| `editar <alvo> <lba> <offset> <hex>` | Edita bytes de um setor. **Exige `--escrita`.** |
-| `gravar <alvo> <caminho> --texto=...` | Grava num arquivo pelo caminho, no lugar, pelo mesmo journal do `editar`. **Exige `--escrita`.** |
-| `desfazer <alvo> [--tudo\|--id=N]` | Desfaz uma escrita, restaurando os bytes originais, com confirmação. |
-| `registro <alvo>` | Lista as anotações do registro de desfazer e o estado atual de cada uma. |
+**Editar bytes (painel Hexadecimal)**
+1. Vá ao setor (campo **setor** + Enter, ou os botões **MBR**, **GPT**, **p1**...).
+2. Clique num byte e digite **dois dígitos hexadecimais**; ou clique numa
+   **letra da coluna de texto** e digite as **letras**. O campo **novo valor
+   (texto)** escreve uma palavra inteira.
+3. **Tab** e as setas pulam de byte; **Esc** solta a seleção.
+4. As alterações ficam em laranja até **gravar no disco**, que mostra o antes e
+   o depois e pede confirmação.
+5. Para voltar atrás: painel **Desfazer e protecao** → **desfazer a ultima** →
+   **restaurar**. O botão **ver o arquivo do registro** mostra o journal.
 
-### Busca e prova
+A escrita em estruturas vitais (tabela de partições, setor de boot, FAT, MFT,
+`$Bitmap`, `$LogFile`) é **recusada** antes de chegar ao disco.
 
-| Comando | O que faz |
-|---|---|
-| `buscar <alvo> <hex> \| --texto=...` | Procura bytes ou texto (ASCII ou UTF-16) nos setores; com `--particao`, diz de quem é cada achado, inclusive "livre" (resto de arquivo apagado). |
-| `hash <alvo> [--particao=N] [--lba=N] [-n N]` | SHA-256 do alvo, de uma partição ou de uma faixa, lido do meio físico. |
+---
 
-### Conceitos da disciplina, medidos
+## Usar a linha de comando
 
-| Comando | O que faz |
-|---|---|
-| `bench <alvo>` | O experimento: políticas de substituição sobre a mesma sequência de referências, curva de faltas × molduras, e as nove políticas de escalonamento de E/S. |
-| `tarefas <alvo> [--comparar]` | Varredura real com PCB, estados, transições e ocupação do pool; `--comparar` roda o mesmo trabalho em monotarefa e multitarefa. |
-| `travas [--prevencao] [--grafo]` | Provoca um impasse real, mostra o grafo de alocação e as quatro condições de Coffman, e corrige. Com `--prevencao`, o impasse não ocorre. |
-| `banqueiro` | Tabela P/T/M, estados seguro e não seguro, e a sequência segura. |
-| `cpu [--comparar]` | Escalonamento de processos: Gantt e métricas das políticas do slide 10. |
-| `eventos [--demonstrar]` | Vetor de tratadores de eventos: exceção × interrupção, máscara, prioridade, escrita interrompível. |
-| `imagem-rpi`, `superbloco` | O layout do cartão SD do Raspberry Pi e o superbloco ext4. |
-| `didatico [id] [--unidade=N]` | Liga cada conceito dos slides à estrutura real e ao comando que o demonstra. |
+```powershell
+$C = ".\build\disco-cli.exe"
+& $C                                   # lista todos os comandos
+```
 
-Opções aceitas por todos os comandos: `--escrita`, `--particao=N`, `--cache=N`,
+**Ler**
+
+```powershell
+& $C particoes demo.img                          # MBR/GPT, lacunas, alinhamento
+& $C ls demo.img --particao=1 --apagados         # pasta raiz, com os apagados
+& $C clusters demo.img "\RELATORI.TXT" --particao=1   # clusters, LBA, fragmentos
+& $C cat demo.img "\LEIAME.TXT" --particao=1     # conteúdo de um arquivo
+& $C hex demo.img 0 -n 1                          # setor 0 em hexadecimal
+& $C livres demo.img --particao=1                # espaço livre (3 representações)
+& $C buscar demo.img --texto=Linha --particao=1  # procura texto nos setores
+& $C hash demo.img                               # SHA-256 do alvo
+```
+
+**Editar e desfazer** (exige `--escrita`; pede confirmação, ou use `--sim`)
+
+```powershell
+& $C editar demo.img 3000 0 41 42 43 --escrita    # LBA 3000, offset 0: bytes 41 42 43
+& $C registro demo.img                            # o journal e o estado do disco
+& $C desfazer demo.img --escrita --id=1           # devolve o conteúdo anterior
+& $C gravar demo.img "\LEIAME.TXT" --texto="ola" --particao=1 --escrita
+```
+
+**Disco físico** (terminal como administrador)
+
+```powershell
+& $C discos                                       # lista os discos (não exige administrador)
+& $C particoes \\.\PhysicalDrive1
+& $C ls \\.\PhysicalDrive1 --particao=1
+```
+
+**Conceitos da disciplina**
+
+```powershell
+& $C cpu --comparar                # escalonamento de CPU: Gantt e médias
+& $C travas                        # deadlock real, grafo e condições de Coffman
+& $C travas --prevencao            # o mesmo, com prevenção
+& $C banqueiro                     # estado seguro e sequência segura
+& $C eventos --demonstrar          # vetor de interrupções
+& $C tarefas demo.img --particao=1 --comparar   # monotarefa x multitarefa
+& $C bench demo.img --particao=1   # políticas de cache e de escalonamento de E/S
+& $C didatico --ementa             # cada conceito, o código e o comando que o mede
+```
+
+Opções aceitas por todos: `--escrita`, `--particao=N`, `--cache=N`,
 `--substituicao=NOME`, `--escalonador=NOME`, `--quantum=N`, `--didatico`.
 
-## Privilégio de administrador
+---
 
-A **enumeração** de discos e a consulta de geometria **não** são privilegiadas —
-`discos` funciona com usuário comum. **Ler os setores** de um disco físico é, e
-sem elevação o Windows devolve `ERROR_ACCESS_DENIED`.
+## Segurança
 
-O programa **não** pede elevação ao abrir, de propósito: a maior parte dele não
-precisa, e um programa que escreve em setor cru não deve rodar elevado por
-padrão. Para ler o disco físico, abra um terminal como administrador.
+> Editar o disco cru pode corromper o sistema de arquivos. Edite **imagens**,
+> **discos virtuais** ou **pendrives de teste**. Nunca o `C:`.
 
-## Segurança da escrita
+1. **Somente leitura por padrão.**
+2. **O disco do sistema nunca abre para escrita**, conferido pela identidade do
+   disco, não pelo nome.
+3. **Estruturas vitais protegidas** (leitura sim, escrita não).
+4. **Registro de desfazer gravado antes da escrita** (write-ahead). Numa imagem,
+   fica ao lado dela (`demo.img.desfazer.txt`); num disco físico, em
+   `C:\ProgramData\DiskEditor`, numa pasta que só administradores acessam. Não
+   abra essa pasta no Explorer com "Continuar": isso dá acesso ao seu usuário,
+   e o programa passa a recusar a escrita.
+5. **Releitura depois de gravar.**
+6. **Trava do volume:** para escrever num pendrive, os volumes dele são travados
+   e desmontados enquanto o disco está aberto.
 
-> **Editar o disco cru pode corromper o sistema de arquivos ou impedir o Windows
-> de iniciar.** Faça edições apenas em arquivos de imagem, discos virtuais
-> VHD/VHDX ou pendrives descartáveis. **Nunca no `C:`.**
-
-As regras são aplicadas pela camada de dispositivo, não pela interface:
-
-1. **Somente leitura por padrão** — a escrita exige `--escrita`.
-2. **O disco do sistema é sempre somente leitura**, mesmo que a escrita seja
-   pedida. O programa recusa pela identidade do disco, não pelo nome.
-3. **Faixas vitais protegidas** — tabela de partições, FAT, MFT, `$Bitmap` e
-   setor de boot. A escrita nelas é recusada pela camada 1, antes de qualquer
-   byte chegar ao disco.
-4. **Registro de desfazer** — o conteúdo anterior é guardado em arquivo
-   **antes** de gravar (write-ahead). Para uma imagem, ele fica ao lado do
-   alvo; para um disco físico, em `%ProgramData%\DiskEditor`, numa pasta que
-   só administradores acessam. É a mesma técnica de *journaling* que o
-   programa inspeciona no `$LogFile`.
-5. **Verificação após gravar** — o setor é relido e comparado.
-6. **Trava de volume** — para escrever num pendrive, os volumes dele são
-   travados e desmontados enquanto o disco estiver aberto, porque o Windows
-   nega escrita crua em volume montado.
-
-Verificado: `editar` e `desfazer` devolvem o alvo com **SHA-256 idêntico** ao
-original, numa imagem, num VHD e num pendrive inteiro (3,84 GiB), formatado
-pelo Windows em FAT32 e NTFS, sobre MBR e GPT. Os logs ficam em
-`docs/evidencias/`.
-
-### Testes em hardware e demonstração (como administrador)
-
-| Script | O que faz |
-|---|---|
-| `scripts\teste-formatos.ps1 -Disco N -Modelo X` | formata o pendrive em seis formatos e testa cada um (**apaga o pendrive**) |
-| `scripts\teste-alvo-fisico.ps1 [-Disco N] [-Rapido]` | o roteiro completo num VHD (padrão) ou num pendrive |
-| `scripts\teste-gui-disco-fisico.ps1 -Disco N -Modelo X` | a GUI gravando e desfazendo no pendrive, conferida pela CLI |
-| `scripts\formatar-pendrive.ps1 -Disco N -Modelo X -Formato fat32-mbr` | deixa o pendrive num formato pré-definido, com arquivos de demonstração (**apaga o pendrive**) |
-| `scripts\preparar-demonstracao.ps1 -Disco N -Modelo X` | prepara a demonstração da GUI: pendrive em FAT32/MBR e dois VHDs em NTFS/MBR e NTFS/GPT (**apaga o pendrive**; `-Remover` apaga os VHDs depois) |
-
-Os scripts que apagam recusam disco que não seja USB, que seja o disco do
-sistema ou cujo modelo não contenha `-Modelo`.
-
-## Estrutura
-
-```
-include/disco/     contratos: as interfaces de cada camada
-src/nucleo/        camada 0  tarefas, travas, banqueiro, interpretação de bytes
-src/dispositivo/   camada 1  imagem, disco físico, cache, escalonador, desfazer
-src/particao/      camada 2  MBR, GPT
-src/arquivos/      camada 3  FAT32, NTFS
-src/didatico/      base que liga conceito do slide ↔ estrutura real ↔ medida
-src/cli/           camada 4  linha de comando
-src/ui/            camada 4  interface gráfica
-tests/             437 casos de teste em 22 executáveis (+ tests/gui/, fora do ctest)
-scripts/           testes em hardware real e preparação do pendrive
-docs/              ARQUITETURA.md (o contrato), RELATORIO_FINAL.md, GUIA_DO_PROJETO.md,
-                   ROTEIRO_APRESENTACAO.md (CLI), ROTEIRO_DEMONSTRACAO_GUI.md,
-                   PENDENCIAS.md, evidencias/ (logs) e ementa/ (os 17 slides mapeados)
-external/imgui/    única dependência externa: a biblioteca de interface (MIT, com a licença)
-```
-
-A arquitetura, as regras e a divisão em camadas estão em
-[`docs/ARQUITETURA.md`](docs/ARQUITETURA.md). O documento do projeto, com o
-vínculo ao plano de ensino, está em
-[`PROJETO_DISKEDITOR.md`](PROJETO_DISKEDITOR.md).
+---
 
 ## Testes
 
@@ -214,8 +184,38 @@ vínculo ao plano de ensino, está em
 .\compilar.ps1 -Testar
 ```
 
-437 casos em 22 executáveis, sem framework externo. As estruturas de disco são
-fabricadas byte a byte nos próprios testes, inclusive um volume NTFS mínimo mas
-válido, com *fixup* aplicado. Um fuzzer muta 3000 imagens, e o `teste_cli`
-roda o próprio `disco-cli` de fora. Em 01/12/2026 o leitor foi conferido também
-contra volumes formatados pelo Windows (seção anterior).
+437 casos em 22 executáveis, sem framework externo. FAT32 e NTFS são fabricados
+byte a byte nos testes, e um fuzzer muta 3000 imagens.
+
+Em `scripts\`, os testes em hardware real (exigem administrador):
+
+| Script | O que faz |
+|---|---|
+| `teste-alvo-fisico.ps1` | cria um VHD, formata pelo Windows e roda o ciclo completo |
+| `teste-gui-disco-fisico.ps1 -Disco N -Modelo X` | a escrita da interface num disco físico |
+| `teste-formatos.ps1 -Disco N -Modelo X` | **apaga o pendrive** e testa 6 formatos |
+| `formatar-pendrive.ps1 -Disco N -Modelo X -Formato ntfs-gpt` | **apaga o pendrive** e deixa num formato, com arquivos de exemplo |
+| `preparar-demonstracao.ps1 -Disco N -Modelo X` | **apaga o pendrive** e cria dois VHDs: FAT32/MBR, NTFS/MBR e NTFS/GPT |
+
+Os scripts que apagam recusam um disco que não seja USB, que seja o do sistema
+ou cujo modelo não contenha o nome passado em `-Modelo`. Confira o número com
+`disco-cli discos`.
+
+---
+
+## Estrutura
+
+```
+src/nucleo/        camada 0  tarefas, travas, banqueiro, escalonador de CPU, eventos, SHA-256
+src/dispositivo/   camada 1  imagem, disco físico, cache, escalonador de E/S, desfazer
+src/particao/      camada 2  MBR, GPT
+src/arquivos/      camada 3  FAT32, NTFS, superbloco ext4
+src/cli/           camada 4  linha de comando
+src/ui/            camada 4  interface gráfica (painéis, sessão)
+src/didatico/      base que liga conceito ↔ código ↔ medida
+include/disco/     as interfaces de cada camada
+tests/             testes automatizados
+scripts/           testes em hardware real
+external/imgui/    biblioteca de interface gráfica (Dear ImGui, MIT, com a licença)
+docs/ARQUITETURA.md  camadas, regras e contratos do código
+```

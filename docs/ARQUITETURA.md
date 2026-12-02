@@ -162,7 +162,7 @@ arquivo de outro.**
 | **Interface gráfica** | `src/ui/*.cpp` (`aplicativo.cpp`, `sessao.cpp` e os `painel_*.cpp`, treze desde o painel do escalonador de CPU) | 4 |
 | **Linha de comando** | `src/cli/main.cpp`, `alvo.cpp`, `comandos_discos.cpp`, `comandos_dispositivo.cpp`, `comandos_particoes.cpp`, `comandos_arquivos.cpp`, `comandos_imagem.cpp` | 4 |
 | **Modo didático** | `include/disco/didatico/didatico.hpp`, `src/didatico/*.cpp` (`base.cpp` e os quatro `topicos_*.cpp`); em `src/cli/`: `comandos_mapa.cpp`, `comandos_concorrencia.cpp`, `comandos_bench.cpp`, `comandos_didatico.cpp`, `comandos_editar.cpp` | 4 |
-| **Documentação** | `README.md`, `PROJETO_DISKEDITOR.md`, `docs/ARQUITETURA.md`, `docs/RETOMAR.md`, `docs/GUIA_DO_PROJETO.md`, `docs/ROTEIRO_APRESENTACAO.md`, `docs/RELATORIO_FINAL.md`, `docs/ementa/*.md` | — |
+| **Documentação** | `README.md` (como compilar e usar) e `docs/ARQUITETURA.md` (este contrato) | — |
 
 Os comandos de medida e de edição (`mapa`, `alocacao`, `slack`, `tarefas`,
 `travas`, `banqueiro`, `bench`, `didatico`, `editar`, `desfazer`, `registro`;
@@ -234,7 +234,7 @@ passam, com 360 casos: bytes 8, tarefas 18, travas 37, banqueiro 17,
 escalonador de CPU 28, eventos 40, cache 14, escalonador 12, desfazer 35,
 MBR 15, GPT 23, FAT32 27, NTFS 44, ext4 15, Raspberry Pi 14, segurança 10 e
 fuzz 3 (o terceiro caso do fuzz percorre 3000 imagens mutadas). Em
-01/12/2026, com as pendências P1 a P3 (`docs/PENDENCIAS.md`), passaram a ser
+01/12/2026, com as pendências P1 a P3 (registro de desfazer protegido, SHA-256 e diário), passaram a ser
 20 executáveis e 388 casos: SHA-256 e BitLocker 11, diário de operações 6 e
 pasta protegida 11. No mesmo dia, o acabamento acrescentou o `teste_cli`
 (13 casos, roda o executável `disco-cli` de fora) e 2 casos à pasta
@@ -314,15 +314,12 @@ iniciar. As regras são aplicadas pela **camada 1**, não pela interface:
 
 ## 7. Vínculo com o plano de ensino
 
-O levantamento completo dos tópicos, slide por slide, com os ganchos de
-implementação, está em:
+Os 17 slides da disciplina foram levantados tópico a tópico (cerca de 190):
+conceitos, hardware, software, tipos de SO, multiprogramáveis, estrutura do
+SO, processos, escalonamento, gerência de memória, sistemas de arquivos e
+sistemas embarcados.
 
-- `docs/ementa/topicos-01-10.md` — conceitos, hardware, software, tipos de SO,
-  multiprogramáveis, estrutura do SO, processos I a III, escalonamento
-- `docs/ementa/topicos-11-17.md` — gerência de memória I a III, sistema de
-  arquivos I a III, sistemas embarcados
-
-Desses cerca de 190 tópicos saiu a **base didática do programa**:
+Desses tópicos saiu a **base didática do programa**:
 **117 tópicos em 17 unidades**, 106 dos slides e 11 de extensão declarada, em
 `src/didatico/` (`topicos_fundamentos.cpp`, `topicos_processos.cpp`,
 `topicos_memoria.cpp`, `topicos_arquivos.cpp`). Cada tópico registra o texto

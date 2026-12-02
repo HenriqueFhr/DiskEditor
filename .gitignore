@@ -59,10 +59,12 @@ planodeensino.txt
 teste-alvo-fisico.log
 PhysicalDrive*.desfazer.txt
 
-# Excecao: a documentacao de estudo interno gerada por scripts/gerar-pdf-estudo.py
-!docs/DiskEditor_Estudo_Interno.pdf
-# e o roteiro da demonstracao da GUI, em PDF para ler na apresentacao
-!docs/ROTEIRO_DEMONSTRACAO_GUI.pdf
+# Documentacao de trabalho (relatorio, guia, roteiros, evidencias, PDFs): fica
+# so na maquina do autor. No repositorio vai o README e a arquitetura.
+docs/*
+!docs/ARQUITETURA.md
+PROJETO_DISKEDITOR.md
+scripts/gerar-pdf-estudo.py
 
 # Saidas dos scripts de teste em alvo fisico (as evidencias ficam em docs/evidencias/)
 /teste-*.log

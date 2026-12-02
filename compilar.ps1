@@ -1,18 +1,25 @@
 <#
-    Compila o DiskEditor com o toolchain portatil instalado em
-    C:\Users\henri\devtools (GCC 14 + Ninja). Nada e instalado no sistema.
+    Compila o DiskEditor com GCC (MinGW-w64), CMake e Ninja.
+
+    As ferramentas sao procuradas, nesta ordem:
+      1. na pasta passada em -Ferramentas;
+      2. na variavel de ambiente DISKEDITOR_FERRAMENTAS;
+      3. em C:\Users\<usuario>\devtools (o toolchain portatil do autor);
+      4. no PATH.
+    Uma pasta de ferramentas e procurada em <pasta>\mingw64\bin e <pasta>\ninja.
 
     uso:
         .\compilar.ps1                      # compila tudo em build\
-        .\compilar.ps1 -Alvo disco          # so a biblioteca
-        .\compilar.ps1 -Alvo teste_bytes    # um teste so
-        .\compilar.ps1 -Pasta build-ntfs    # pasta de build separada
         .\compilar.ps1 -Testar              # compila e roda os testes
+        .\compilar.ps1 -Alvo disco-cli      # so a linha de comando
+        .\compilar.ps1 -Alvo diskeditor     # so a interface grafica
         .\compilar.ps1 -Limpar              # reconfigura do zero
+        .\compilar.ps1 -Ferramentas D:\gcc  # toolchain em outra pasta
 #>
 param(
     [string]$Alvo = '',
     [string]$Pasta = 'build',
+    [string]$Ferramentas = '',
     [switch]$Testar,
     [switch]$Limpar
 )
@@ -22,8 +29,20 @@ param(
 # "-- GLOB mismatch!" em stderr durante a reconfiguracao, o que abortava o
 # script no meio do build. O codigo de saida e conferido explicitamente.
 $ErrorActionPreference = 'Continue'
-$raiz = 'C:\Users\henri\devtools'
-$env:PATH = "$raiz\mingw64\bin;$raiz\ninja;$env:PATH"
+
+$candidatas = @($Ferramentas, $env:DISKEDITOR_FERRAMENTAS, (Join-Path $env:USERPROFILE 'devtools')) |
+    Where-Object { $_ -and (Test-Path (Join-Path $_ 'mingw64\bin\g++.exe')) }
+if ($candidatas) {
+    $raiz = @($candidatas)[0]
+    $env:PATH = "$raiz\mingw64\bin;$raiz\ninja;$env:PATH"
+}
+foreach ($ferramenta in 'g++', 'cmake', 'ninja') {
+    if (-not (Get-Command $ferramenta -ErrorAction SilentlyContinue)) {
+        Write-Host "nao encontrei '$ferramenta'. Instale GCC (MinGW-w64), CMake e Ninja e coloque-os no PATH," -ForegroundColor Red
+        Write-Host "ou indique a pasta das ferramentas: .\compilar.ps1 -Ferramentas <pasta>" -ForegroundColor Red
+        exit 1
+    }
+}
 
 $projeto = Split-Path -Parent $MyInvocation.MyCommand.Path
 $build = if ([System.IO.Path]::IsPathRooted($Pasta)) { $Pasta } else { Join-Path $projeto $Pasta }
